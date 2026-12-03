@@ -12,4 +12,4 @@ Scrub for Payload: copy production into test with personal data replaced by cons
 
 ## License
 
-Not decided yet. Private repos carry no license.
+MIT. Copyright (c) 2026 EXTANT APE. See `LICENSE`.
