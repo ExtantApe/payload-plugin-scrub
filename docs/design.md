@@ -127,7 +127,7 @@ A kept real email means the test site can send real mail to a real person. This 
 - The docs tell the host to stop outgoing mail on the test site before the first copy: set the mail adapter to a log-only or catch-all transport in the test environment, or remove the mail credentials there.
 - Carry-over, post-copy commands and scheduled jobs on the test site are covered by the same warning.
 
-Proposal, not yet ruled on: the plugin also asks the host to attest a send guard in the copy config (a short string saying how mail is stopped), and the report quotes it. The run refuses to keep any real email when the attestation is missing. This is Simon's proposal (bottle 00428) and waits for the owner.
+Proposal, awaiting the owner: the plugin also asks the host to attest a send guard in the copy config (a short string saying how mail is stopped), and the report quotes it. The run refuses to keep any real email when the attestation is missing. This is Simon's proposal (bottle 00428) and waits for the owner.
 
 ## Subject links and mixed records
 
@@ -292,7 +292,7 @@ The plugin stays 0.x until it has seen real use. Releases follow the standard Pa
 - Reading or writing the production database. The copy reads an archive the host already made.
 - Scheduling. The host runs the CLI from its own cron or workflow.
 - Copying file bytes.
-- Mail, webhook and job behaviour on the test site. The plugin drops the collections the host lists. A send guard on the test site is the host's, and the docs warn that a kept real email can receive real mail.
+- Mail, webhook and job behavior on the test site. The plugin drops the collections the host lists. A send guard on the test site is the host's, and the docs warn that a kept real email can receive real mail.
 - Databases other than MongoDB.
 - Any host's role model, collection names or tag assignments.
 
