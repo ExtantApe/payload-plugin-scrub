@@ -24,6 +24,7 @@ export type FlagOptions<Doc = Record<string, unknown>> = {
   label?: string
   /**
    * Who may turn the flag on or off. A Payload field-access function, applied to create and update.
+   * Only an exact `true` grants access.
    * Required: the plugin carries no role names, so the host decides.
    */
   access: FlagAccess
@@ -89,9 +90,10 @@ export type FlagField = {
 
 /**
  * The checkbox the plugin adds to the person collection. It defaults to off, so a new, migrated
- * or imported record is unflagged. Turning it on is refused unless the record already stored under
- * that id is eligible, so what the request says about itself does not count. A new record, a missing
- * id, a record that cannot be read and a reader that throws are all refused. Leaving the flag off
+ * or imported record is unflagged. Turning it on is refused unless the record stored under that id is
+ * eligible and the record as it will be after the save (stored values with the incoming changes
+ * applied) is eligible too. A new record, a missing id, a record that cannot be read, a reader that
+ * throws, and a result that is not a single record with the requested id are all refused. Leaving the flag off
  * is always allowed.
  */
 export function flagField<Doc = Record<string, unknown>>(options: FlagOptions<Doc>): FlagField {
@@ -127,13 +129,22 @@ export function flagField<Doc = Record<string, unknown>>(options: FlagOptions<Do
     )
   }
 
+  // The host's answer counts only when it is exactly true. Anything else, or a throw, denies.
+  const strictAccess: FlagAccess = async (args) => {
+    try {
+      return (await access(args)) === true
+    } catch {
+      return false
+    }
+  }
+
   return {
     name,
     type: 'checkbox',
     label: options.label ?? DEFAULT_FLAG_LABEL,
     defaultValue: false,
     index: false,
-    access: { create: access, update: access },
+    access: { create: strictAccess, update: strictAccess },
     admin: {
       readOnly: options.readOnly === true,
       position: 'sidebar',
@@ -153,8 +164,20 @@ export function flagField<Doc = Record<string, unknown>>(options: FlagOptions<Do
       } catch {
         return REFUSED
       }
-      if (stored === null || stored === undefined || typeof stored !== 'object') return REFUSED
-      return evaluateEligibility(isEligible, stored) ? true : REFUSED
+      if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return REFUSED
+      const storedId = (stored as { id?: unknown }).id
+      if (
+        !Object.hasOwn(stored, 'id') ||
+        (typeof storedId !== 'string' && typeof storedId !== 'number') ||
+        String(storedId) !== String(id)
+      ) {
+        return REFUSED
+      }
+      // Both the record as stored and the record as it will be after this save must be eligible.
+      const incoming = typeof args?.data === 'object' && args.data !== null && !Array.isArray(args.data) ? args.data : {}
+      const merged = { ...stored, ...incoming, [name]: true } as Doc
+      if (!evaluateEligibility(isEligible, stored)) return REFUSED
+      return evaluateEligibility(isEligible, merged) ? true : REFUSED
     },
     hooks: {
       afterChange: [

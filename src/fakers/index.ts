@@ -32,12 +32,23 @@ export function fakeOrgName(key: RunKey, value: string): string {
   return `${pick(h, 0, ORG_WORDS)} ${pick(h, 1, ORG_WORDS)} ${pick(h, 2, ORG_SUFFIXES)}`
 }
 
-/** `+1 NXX 555 01xx`: an area code from the hash, then the number range reserved for fiction. */
+// Area codes 200 to 999 without the N11 service codes (211, 311, and so on): 792 of them.
+const AREA_CODES: number[] = []
+for (let a = 200; a <= 999; a++) if (a % 100 !== 11) AREA_CODES.push(a)
+
+/**
+ * `+1 NXX 555 01xx x12345`: an area code from the hash, the number range reserved for fiction, and a
+ * 5-digit extension from the hash. The reserved range alone has 100 numbers per area code, which
+ * would collide often; the extension keeps the full value distinct while the number itself can
+ * never ring a real line. About 7.9 billion values.
+ */
 export function fakePhone(key: RunKey, value: string): string {
   if (str('phone', value).trim() === '') return ''
   const h = keyedHash(key, 'phone', value)
-  const area = 200 + (h.readUInt16BE(0) % 800)
-  return `+1 ${area} 555 01${String(h.readUInt16BE(2) % 100).padStart(2, '0')}`
+  const area = AREA_CODES[h.readUInt16BE(0) % AREA_CODES.length]
+  const line = String(h.readUInt16BE(2) % 100).padStart(2, '0')
+  const ext = String(h.readUInt32BE(4) % 100000).padStart(5, '0')
+  return `+1 ${area} 555 01${line} x${ext}`
 }
 
 export type FakeStreetAddress = { line1: string; city: string }
@@ -76,12 +87,13 @@ export function fakeUniqueText(key: RunKey, value: string): string {
 /* ---------- coarse rules ---------- */
 
 /**
- * Keeps the first `length` characters, 3 by default, after dropping whitespace. A code no longer
- * than `length` loses its last character, so a short code is never returned whole.
+ * Keeps a short prefix of the code after dropping whitespace: at most `length` characters (3 by
+ * default, never more than 3), and always at least one character fewer than the whole code. A long
+ * code keeps 3 characters and a short one keeps less, so no code comes back whole or nearly whole.
  */
 export function coarsePostalCode(value: string, length = 3): string {
-  if (!Number.isInteger(length) || length < 1 || length > 10) {
-    throw new ScrubConfigError('postal code length must be a whole number from 1 to 10')
+  if (!Number.isInteger(length) || length < 1 || length > 3) {
+    throw new ScrubConfigError('postal code length must be a whole number from 1 to 3')
   }
   const compact = str('postal-code', value).replace(/\s+/g, '')
   return compact.slice(0, Math.min(length, Math.max(compact.length - 1, 0)))

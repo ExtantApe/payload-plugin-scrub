@@ -4,7 +4,9 @@ import { ScrubConfigError, evaluateEligibility, flagField } from '../src/index.j
 type Doc = { role?: string; adult?: boolean }
 const allow = () => true
 const eligible = (doc: Doc) => doc.adult === true
-const stored = (doc: Doc | null | undefined) => async () => doc
+// A reader that returns the made-up record under the requested id, as a database would.
+const stored = (doc: Doc | null | undefined, id: string | number = '1') => async () =>
+  doc === null || doc === undefined ? doc : { id, ...doc }
 
 describe('flag field', () => {
   it('is an unflagged checkbox with the default name and label', () => {
@@ -20,10 +22,9 @@ describe('flag field', () => {
   })
 
   it('uses the host access function for create and update, with no role names of its own', () => {
-    const access = () => true
-    const f = flagField({ access, collection: 'people' })
-    expect(f.access.create).toBe(access)
-    expect(f.access.update).toBe(access)
+    const f = flagField({ access: () => true, collection: 'people' })
+    expect(typeof f.access.create).toBe('function')
+    expect(typeof f.access.update).toBe('function')
     expect(JSON.stringify(f)).not.toMatch(/admin-role|owner|staff/i)
   })
 
@@ -45,6 +46,37 @@ describe('building the field', () => {
     for (const bad of [true, 'admin', {}, { update: allow }, null, 1]) {
       expect(() => flagField({ access: bad as never, collection: 'people' })).toThrow(ScrubConfigError)
     }
+  })
+
+  it('grants access only on an exact true', async () => {
+    for (const [answer, expected] of [
+      [true, true],
+      ['yes', false],
+      [1, false],
+      [{}, false],
+      [undefined, false],
+      [null, false],
+      [false, false],
+    ] as const) {
+      const f = flagField({ access: () => answer as never, collection: 'people' })
+      expect(await f.access.update({})).toBe(expected)
+      expect(await f.access.create({})).toBe(expected)
+      const asyncField = flagField({ access: async () => answer as never, collection: 'people' })
+      expect(await asyncField.access.update({})).toBe(expected)
+    }
+  })
+
+  it('denies when the access function throws, and passes it the arguments', async () => {
+    const f = flagField({
+      access: () => {
+        throw new Error('boom')
+      },
+      collection: 'people',
+    })
+    expect(await f.access.update({})).toBe(false)
+    const seen = vi.fn(() => true)
+    await flagField({ access: seen, collection: 'people' }).access.update({ req: 1 })
+    expect(seen).toHaveBeenCalledWith({ req: 1 })
   })
 
   it('accepts a function access, sync or async', () => {
@@ -118,7 +150,7 @@ describe('validate', () => {
     const f = flagField<Doc>({ access: allow, isEligible: check, readRecord: stored({ adult: false }) })
     await f.validate(true, { id: '1', data: { adult: true } })
     expect(check).toHaveBeenCalledTimes(1)
-    expect(check).toHaveBeenCalledWith({ adult: false })
+    expect(check).toHaveBeenCalledWith({ id: '1', adult: false })
   })
 
   it('refuses when the record cannot be read', async () => {
@@ -141,6 +173,43 @@ describe('validate', () => {
       },
     })
     expect(await rejects.validate(true, { id: '1' })).toEqual(expect.stringContaining('cannot be kept real'))
+  })
+
+  it('refuses an update that makes the record ineligible while turning the flag on', async () => {
+    const { validate } = make({ adult: true })
+    const update = { adult: false, keepReal: true }
+    expect(await validate(true, { id: '1', data: update, siblingData: update })).toEqual(
+      expect.stringContaining('cannot be kept real'),
+    )
+  })
+
+  it('accepts when the stored record and the merged result are both eligible', async () => {
+    const { validate } = make({ adult: true })
+    expect(await validate(true, { id: '1', data: { keepReal: true } })).toBe(true)
+    expect(await validate(true, { id: '1', data: { adult: true, keepReal: true, role: 'member' } })).toBe(true)
+    expect(await validate(true, { id: '1' })).toBe(true)
+    expect(await validate(true, { id: '1', data: null })).toBe(true)
+  })
+
+  it('refuses when the stored record is not eligible even if the update would make it so', async () => {
+    const { validate } = make({ adult: false })
+    expect(await validate(true, { id: '1', data: { adult: true, keepReal: true } })).toEqual(
+      expect.stringContaining('cannot be kept real'),
+    )
+  })
+
+  it('refuses a reader result that is empty, an array, not an object or the wrong record', async () => {
+    const results: unknown[] = [{}, [], [{ id: '1', adult: true }], 'text', 7, true, { id: '2', adult: true }, { adult: true }, { id: null, adult: true }, { id: {}, adult: true }]
+    for (const result of results) {
+      const f = flagField<Doc>({ access: allow, isEligible: () => true, readRecord: async () => result as never })
+      expect(await f.validate(true, { id: '1' })).toEqual(expect.stringContaining('cannot be kept real'))
+    }
+  })
+
+  it('matches the record id as text, so a number and its string agree', async () => {
+    const f = flagField<Doc>({ access: allow, isEligible: eligible, readRecord: async () => ({ id: 7, adult: true }) })
+    expect(await f.validate(true, { id: '7' })).toBe(true)
+    expect(await f.validate(true, { id: 8 })).toEqual(expect.stringContaining('cannot be kept real'))
   })
 
   it('refuses a new record, since nothing is stored yet', async () => {
@@ -185,7 +254,7 @@ describe('validate', () => {
   })
 
   it('reads through req.payload.findByID when given a collection', async () => {
-    const findByID = vi.fn(async () => ({ adult: true }))
+    const findByID = vi.fn(async () => ({ id: 'abc', adult: true }))
     const f = flagField<Doc>({ access: allow, isEligible: eligible, collection: 'people' })
     const req = { payload: { findByID } }
     expect(await f.validate(true, { id: 'abc', req })).toBe(true)

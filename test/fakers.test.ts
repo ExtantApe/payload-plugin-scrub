@@ -81,15 +81,28 @@ describe('fakers', () => {
     expect(fakeOrgName(keyA, 'Example Labs')).toMatch(/^\S+ \S+ \S+$/)
   })
 
-  it('fakes a phone in the fictional 555-01xx range, spread over many area codes', () => {
-    const seen = new Set<string>()
-    for (let i = 0; i < 3000; i++) {
+  it('fakes a phone in the fictional 555-01xx range, with an extension and no service area codes', () => {
+    const areas = new Set<string>()
+    for (let i = 0; i < 5000; i++) {
       const out = fakePhone(keyA, `+1 202 555 ${i}`)
-      expect(out).toMatch(/^\+1 [2-9]\d\d 555 01\d\d$/)
+      expect(out).toMatch(/^\+1 [2-9]\d\d 555 01\d\d x\d{5}$/)
+      areas.add(out.slice(3, 6))
+    }
+    expect(areas.size).toBeGreaterThan(500)
+    for (const a of areas) expect(a.slice(1)).not.toBe('11')
+  })
+
+  it('collides almost never over 50,000 distinct inputs', () => {
+    // About 7.9 billion values, so about 0.2 collisions are expected by chance. The key is fixed,
+    // so the count is the same on every run.
+    const seen = new Set<string>()
+    let collisions = 0
+    for (let i = 0; i < 50_000; i++) {
+      const out = fakePhone(keyA, `person-${i}`)
+      if (seen.has(out)) collisions++
       seen.add(out)
     }
-    expect(seen.size).toBeGreaterThan(2000)
-    expect(new Set([...seen].map((p) => p.slice(3, 6))).size).toBeGreaterThan(300)
+    expect(collisions).toBeLessThanOrEqual(1)
   })
 
   it('fakes a street line and a city', () => {
@@ -148,16 +161,22 @@ describe('coarse rules', () => {
   it('never returns a postal code whole, even a short one', () => {
     expect(coarsePostalCode('12')).toBe('1')
     expect(coarsePostalCode('K1A')).toBe('K1')
-    expect(coarsePostalCode('K1A 0B1', 6)).toBe('K1A0B')
     expect(coarsePostalCode('7')).toBe('')
     expect(coarsePostalCode('  ')).toBe('')
     for (const code of ['1', '12', '123', '1234', '12345', 'AB1 2CD']) {
-      expect(coarsePostalCode(code, 10)).not.toBe(code.replace(/\s+/g, ''))
+      expect(coarsePostalCode(code, 3)).not.toBe(code.replace(/\s+/g, ''))
     }
   })
 
+  it('keeps at most 3 characters of a long code', () => {
+    expect(coarsePostalCode('ABCDEFGHIJ')).toBe('ABC')
+    expect(coarsePostalCode('1234567890')).toBe('123')
+    expect(coarsePostalCode('12345 6789')).toBe('123')
+    expect(coarsePostalCode('1234567890', 3).length).toBeLessThanOrEqual(3)
+  })
+
   it('refuses a bad postal length and a non-string', () => {
-    for (const bad of [0, -1, 1.5, 11, Number.NaN]) expect(() => coarsePostalCode('90210', bad)).toThrow(ScrubConfigError)
+    for (const bad of [0, -1, 1.5, 4, 11, Number.NaN]) expect(() => coarsePostalCode('90210', bad)).toThrow(ScrubConfigError)
     expect(() => coarsePostalCode(90210 as never)).toThrow(TypeError)
   })
 
