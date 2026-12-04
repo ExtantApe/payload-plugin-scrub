@@ -28,7 +28,18 @@ export const STREET_WORDS = [
 
 export const STREET_SUFFIXES = ['Street', 'Avenue', 'Road', 'Lane', 'Drive', 'Court', 'Way', 'Place'] as const
 
-export const CITIES = [
-  'Fairview', 'Riverton', 'Lakeside', 'Oakdale', 'Springfield Heights', 'Brookhaven', 'Clearwater', 'Eastport',
-  'Greenhollow', 'Highmoor', 'Millbrook', 'Northfield', 'Pinecrest', 'Stonebridge', 'Westbury', 'Ashford Green',
+/** Made-up town names, for the `made-up` city setting. None of them is the name of a US city. */
+export const MADE_UP_CITIES = [
+  'Fernmoor', 'Larkhaven', 'Thistlewick', 'Ambergate', 'Greenhollow', 'Highmoor', 'Pinecrest Hollow', 'Stonebridge Falls',
+  'Quillfield', 'Wrenmouth', 'Ashford Green', 'Copperwood', 'Marrowdale', 'Elderbrook', 'Foxglen Heights', 'Tansyville',
+] as const
+
+/** Real US city names, for the default `real` city setting. A fake address can match a real place by chance. */
+export const REAL_CITIES = [
+  'Albany', 'Albuquerque', 'Atlanta', 'Austin', 'Baltimore', 'Boise', 'Boston', 'Buffalo', 'Charlotte', 'Chicago',
+  'Cincinnati', 'Cleveland', 'Columbus', 'Dallas', 'Denver', 'Des Moines', 'Detroit', 'El Paso', 'Fresno', 'Honolulu',
+  'Houston', 'Indianapolis', 'Jacksonville', 'Kansas City', 'Las Vegas', 'Louisville', 'Madison', 'Memphis', 'Miami',
+  'Milwaukee', 'Minneapolis', 'Nashville', 'New Orleans', 'Oklahoma City', 'Omaha', 'Orlando', 'Philadelphia', 'Phoenix',
+  'Pittsburgh', 'Portland', 'Providence', 'Raleigh', 'Richmond', 'Sacramento', 'Salt Lake City', 'San Antonio', 'San Diego',
+  'Seattle', 'Spokane', 'St. Louis', 'Tampa', 'Tucson', 'Tulsa', 'Wichita',
 ] as const
