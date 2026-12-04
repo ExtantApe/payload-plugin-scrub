@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Follow-up fixes.** Three corrections to the first slice.
-  - **Phones.** Area codes now come from 200 to 499 only (no N11, no 456), so a fake number never falls in a toll-free, premium or other special range. About 3.0 billion values; 50,000 distinct inputs still collide at most once.
+  - **Phones.** The area code can be any open NXX code (711 of them, no N11, no 456, no N9X). The number after it is always 555-0100 to 555-0199, the range reserved for fiction, so no fake number can ring a real line under any area code. The 5-digit extension stays, because that range has only 100 numbers per area code, and two inputs can still land on the same fake phone by chance. About 7.1 billion values; 50,000 distinct inputs still collide at most once.
   - **Flag merge.** The record checked when the flag is turned on is now the stored record with the incoming data deep-merged over it. A save that sends part of a group keeps the rest of the stored group. Arrays are replaced, and `__proto__`, `constructor` and `prototype` keys are skipped. Both the stored record and the merged result must still be eligible.
   - **Postal codes.** `coarsePostalCode` cuts by whole characters, so a code that starts with an emoji no longer comes back as half a character.
   - Tested: unit tests on made-up values for the area-code range, a partial group update that changes a checked field (refused) and one that does not (accepted), a stored record that is ineligible, array replacement, inputs left unchanged, prototype keys, and emoji-first and mixed-length postal codes.

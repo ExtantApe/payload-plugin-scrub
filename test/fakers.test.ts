@@ -85,20 +85,18 @@ describe('fakers', () => {
     const areas = new Set<string>()
     for (let i = 0; i < 5000; i++) {
       const out = fakePhone(keyA, `+1 202 555 ${i}`)
-      expect(out).toMatch(/^\+1 [2-4]\d\d 555 01\d\d x\d{5}$/)
+      expect(out).toMatch(/^\+1 [2-9][0-8]\d 555 01\d\d x\d{5}$/)
       areas.add(out.slice(3, 6))
     }
-    expect(areas.size).toBeGreaterThan(250)
+    expect(areas.size).toBeGreaterThan(500)
     for (const a of areas) {
       expect(a.slice(1)).not.toBe('11')
-      expect(Number(a)).toBeGreaterThanOrEqual(200)
-      expect(Number(a)).toBeLessThan(500)
       expect(a).not.toBe('456')
     }
   })
 
   it('collides almost never over 50,000 distinct inputs', () => {
-    // About 3.0 billion values, so about 0.4 collisions are expected by chance. The key is fixed,
+    // About 7.1 billion values, so about 0.2 collisions are expected by chance. The key is fixed,
     // so the count is the same on every run.
     const seen = new Set<string>()
     let collisions = 0
