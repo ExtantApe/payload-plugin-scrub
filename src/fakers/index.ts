@@ -32,21 +32,20 @@ export function fakeOrgName(key: RunKey, value: string): string {
   return `${pick(h, 0, ORG_WORDS)} ${pick(h, 1, ORG_WORDS)} ${pick(h, 2, ORG_SUFFIXES)}`
 }
 
-// Every area code of the form NXX open to assignment: first digit 2 to 9, middle digit 0 to 8
-// (N9X is reserved for expansion), no N11 service codes (211, 311, and so on), no 456, no toll-free code (800, 833, 844, 855, 866, 877, 888) and no 900.
-// 703 codes. The number after the area code is always in the fictional 555-0100 to 555-0199 range.
-const AREA_CODES: number[] = []
-for (let a = 200; a <= 999; a++) {
-  if (Math.floor(a / 10) % 10 === 9 || a % 100 === 11 || a === 456 || a === 900) continue
-  if ([800, 833, 844, 855, 866, 877, 888].includes(a)) continue
-  AREA_CODES.push(a)
-}
+// A fixed list of long-standing US geographic area codes (Alabama to Missouri, 201 to 314). The 555-0100 to
+// 555-0199 range is reserved for fiction only inside geographic codes, so nothing here is toll-free, premium,
+// non-geographic, Canadian or Caribbean. The hash picks one.
+const AREA_CODES = [
+  201, 202, 203, 205, 206, 207, 208, 209, 210, 212, 213, 214, 215, 216, 217, 218, 219, 224, 225, 228, 229, 231, 234,
+  239, 240, 248, 251, 252, 253, 254, 256, 260, 262, 267, 269, 270, 301, 302, 303, 304, 305, 307, 308, 309, 310, 312,
+  313, 314,
+] as const
 
 /**
  * `+1 NXX 555 01xx x12345`: an area code from the hash, the number range reserved for fiction, and a
  * 5-digit extension from the hash. The reserved range alone has 100 numbers per area code, which
  * would collide often; the extension keeps the full value distinct while the number itself can
- * never ring a real line. About 7.0 billion values.
+ * never ring a real line. 48 area codes, so about 480 million values.
  */
 export function fakePhone(key: RunKey, value: string): string {
   if (str('phone', value).trim() === '') return ''

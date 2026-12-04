@@ -210,10 +210,12 @@ describe('validate', () => {
       expect(await validate(true, { id: '1', data: { profile: { a: true } } })).toBe(true)
     })
 
-    it('refuses when the part sent changes a field the check reads', async () => {
-      const { validate } = build({ profile: { a: true, b: true } })
-      expect(await validate(true, { id: '1', data: { profile: { a: false } } })).toEqual(refused)
-      expect(await validate(true, { id: '1', data: { profile: { b: false } } })).toEqual(refused)
+    it('refuses when the part sent, joined to the stored group, makes the record ineligible', async () => {
+      // Eligible unless both fields are set. The part sent looks fine on its own: only the merge shows both set.
+      const bothSet = (d: Nested) => !(d.profile?.a === true && d.profile?.b === true)
+      const { validate } = flagField<Nested>({ access: allow, isEligible: bothSet, readRecord: async () => ({ id: '1', profile: { a: true, b: false } }) })
+      expect(await validate(true, { id: '1', data: { profile: { b: true } } })).toEqual(refused)
+      expect(await validate(true, { id: '1', data: { profile: { b: false } } })).toBe(true)
     })
 
     it('refuses a stored record that is ineligible, even if the part sent fixes one field', async () => {

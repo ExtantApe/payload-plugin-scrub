@@ -85,23 +85,24 @@ describe('fakers', () => {
     const areas = new Set<string>()
     for (let i = 0; i < 5000; i++) {
       const out = fakePhone(keyA, `+1 202 555 ${i}`)
-      expect(out).toMatch(/^\+1 [2-9][0-8]\d 555 01\d\d x\d{5}$/)
+      expect(out).toMatch(/^\+1 [2-3]\d\d 555 01\d\d x\d{5}$/)
       areas.add(out.slice(3, 6))
     }
-    expect(areas.size).toBeGreaterThan(500)
+    // Every code in the fixed list of US geographic codes turns up, and nothing else does.
+    expect(areas.size).toBe(48)
     for (const a of areas) {
+      expect(Number(a)).toBeGreaterThanOrEqual(201)
+      expect(Number(a)).toBeLessThanOrEqual(314)
       expect(a.slice(1)).not.toBe('11')
-      expect(a).not.toBe('456')
-      expect(['800', '833', '844', '855', '866', '877', '888', '900']).not.toContain(a)
     }
   })
 
-  it('collides almost never over 50,000 distinct inputs', () => {
-    // About 7.0 billion values, so about 0.2 collisions are expected by chance. The key is fixed,
+  it('collides almost never over 10,000 distinct inputs', () => {
+    // About 480 million values, so about 0.1 collisions are expected by chance. The key is fixed,
     // so the count is the same on every run.
     const seen = new Set<string>()
     let collisions = 0
-    for (let i = 0; i < 50_000; i++) {
+    for (let i = 0; i < 10_000; i++) {
       const out = fakePhone(keyA, `person-${i}`)
       if (seen.has(out)) collisions++
       seen.add(out)

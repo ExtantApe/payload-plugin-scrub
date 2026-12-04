@@ -4,7 +4,7 @@ Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". 
 
 ## 2026-12-04, round 3: after the follow-up fixes
 
-- Promises covered by tests: fake phones always end in 555-0100 to 555-0199 under an area code that is none of N11, 456, toll-free or 900, with at most one collision over 50,000 inputs; the flag check sees the stored record with nested groups merged, so a partial group update is judged on the whole group; arrays are replaced; prototype keys are ignored and no prototype is changed; a postal code is cut by whole characters.
+- Promises covered by tests: fake phones always end in 555-0100 to 555-0199 under one of 48 US geographic area codes from a fixed list, with at most one collision over 10,000 inputs; the flag check sees the stored record with nested groups merged, so a partial group update is judged on the whole group; arrays are replaced; prototype keys are ignored and no prototype is changed; a postal code is cut by whole characters.
 - Gaps added: tests for each of those, including a stored record that is ineligible while the update fixes one field.
 - Gaps skipped: whether Payload passes the merged document to validate, which needs a running Payload; the walker, the engine, the checks and the copy pipeline, which are not built yet.
 
