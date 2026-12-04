@@ -46,7 +46,7 @@ Rules: **keep** (value stays), **fake** (replaced by a keyed, consistent fake), 
 | `textarea`, `richText` | `free-text` |
 | `point` | `geo-point` |
 | `upload` | `upload` |
-| `checkbox`, `relationship`, `join` | keep |
+| `checkbox`, `relationship`, `join` | keep; in a person collection a `checkbox` needs a tag (see below). The plugin's own flag field is exempt. |
 | `number`, `date`, `select`, `radio` | keep inside a collection tagged as holding no personal data; anywhere else the walker fails until the field is tagged (see below) |
 | `group`, `array`, `blocks`, `tabs`, `row`, `collapsible`, `ui` | containers: the rule goes to the fields inside |
 | `text` | `free-text` |
@@ -59,7 +59,7 @@ An untagged `code` field and an unlabelled `json` field have no type. They stop 
 
 A `number`, `date`, `select` or `radio` field can hold a birth year, a salary, a gender or a latitude and longitude pair, so it never defaults to keep on its own. These rules decide where it can:
 
-- **Person collections:** every auth collection is a person collection automatically. A host list of further person collections can only add to them, never remove one. In a person collection these four types need a tag. `checkbox` keeps everywhere, since it holds only on or off.
+- **Person collections:** every auth collection is a person collection automatically. A host list of further person collections can only add to them, never remove one. In a person collection these four types and `checkbox` need a tag, and an untagged one fails the walker. A minor, consent or guardian flag would show which accounts belong to children. Outside person collections `checkbox` keeps.
 - **Other collections:** the walker fails on a `number`, `date`, `select` or `radio` it can't place, unless the collection carries `scrubCollection('no-personal-data')`. That tag lets the four types default to keep inside it. The tag is a host's statement about the whole collection, and it appears in the report with its reason.
 - **Number pairs:** a latitude and longitude pair is detected before the number default applies and is treated as `geo-point`.
 
