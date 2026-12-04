@@ -127,7 +127,7 @@ A kept real email means the test site can send real mail to a real person. This 
 - The docs tell the host to stop outgoing mail on the test site before the first copy: set the mail adapter to a log-only or catch-all transport in the test environment, or remove the mail credentials there.
 - Carry-over, post-copy commands and scheduled jobs on the test site are covered by the same warning.
 
-Proposal, awaiting the owner: the plugin also asks the host to attest a send guard in the copy config (a short string saying how mail is stopped), and the report quotes it. The run refuses to keep any real email when the attestation is missing. This is Simon's proposal (bottle 00428) and waits for the owner.
+Declined (owner, 2026-12-03: "Warn only"): Simon proposed that the host attest a send guard in the copy config, with the run refusing to keep any real email when it is missing. The design only warns and counts. The run never refuses over mail.
 
 ## Subject links and mixed records
 
@@ -298,7 +298,7 @@ The plugin stays 0.x until it has seen real use. Releases follow the standard Pa
 
 ## Open questions
 
-Ruled by the owner on 2026-12-03 and folded in above: real email for flagged accounts, free text in kept-real records, birth dates as month and year with a made-up day, and maintenance mode required for the swap. Still open and waiting for the owner: the send-guard attestation proposal in the flag section.
+Ruled by the owner on 2026-12-03 and folded in above: real email for flagged accounts, free text in kept-real records, birth dates as month and year with a made-up day ("Keep month and year"), maintenance mode required for the swap, and warn only for the mail send guard. Nothing from the owner is still open here.
 
 1. Postal code length: 3 characters is the proposed default. Should the plugin offer a country-only mode?
 2. A `contact-text` type for free-form fields that may hold an email, a phone or a name, scrubbed by what the value looks like.
