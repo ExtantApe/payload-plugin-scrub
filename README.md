@@ -2,7 +2,7 @@
 
 Scrub for Payload: copy production into test with personal data replaced by consistent fake values, flagged test accounts kept as they are, and a copy that stops on any field the map doesn't cover.
 
-**Status:** early. Only the parts that need no database exist so far: the data types, the tag helpers, the flag field definition and the fake-value generators. They pass unit tests on made-up values. The walker, the copy command and anything that touches MongoDB are not written, and nothing has run against a real database.
+**Status:** early. The data types, tag helpers, flag field, fake-value generators, the config walker and the in-place scrub engine exist. They pass unit tests on made-up values, and the engine passes tests against a throwaway MongoDB 7 in Docker. The copy command, the swap, carry-over, the check suite and the plugin wrapper are not written. Nothing has run against a restored production archive or inside a running Payload site.
 
 ## What it does
 
@@ -13,11 +13,22 @@ So far, as a library:
 - **Flag field.** `flagField()` returns a checkbox definition, off by default. The host must supply `access`, and a way to read the stored record (`readRecord` or the collection slug). Turning the flag on checks the record as stored and as it will be after the save. With no `isEligible`, no record can be flagged.
 - **Fakers.** Keyed by a random per-run key, so one input gives one fake inside a run and a different one in the next. Email, person name, organization, phone, street address, personal URL, postal code, coordinates and birth date.
 
+- **Walker.** `findUntypedFields(config, options)` reads the built Payload config and returns the field paths with no type, the declared tags whose path is gone, the person links missing from `subject`, and `subject` entries that point at no person link. Run it in your own test suite. `isCovered(result)` is true when there is nothing to fix.
+- **Engine.** `scrubDatabase({ db, config, key, ... })` scrubs a restored MongoDB database in place, collection by collection, by data type. It works on the collections it finds in the database. A collection with no rule is dropped, and so is a version collection whose parent is missing. Globals, version snapshots (`version.*`) and Payload's own collections follow the rules in the design. A stored key with no field definition is dropped and counted. A value whose shape does not fit its rule is dropped and counted. Secrets are dropped for everyone. It refuses to start when the walker finds anything, and it returns a report of counts with no stored values.
+- **Flagged records.** With a `flag` option the engine reads the latest flag change for every flagged record before it scrubs anything, and keeps a record real only when the flag is exactly `true`, the latest change says flagged and `isEligible` agrees. A record that links people keeps real values only when it links at least one and every one is kept. A version snapshot is always scrubbed. The run stops when more records are flagged than `maxFlagged`.
+
+Limits you should know about:
+
+- The engine changes the database you hand it. If it fails half way, throw that database away.
+- A kept real email can receive real mail from a test site. Stop outgoing mail there before the first copy.
+- Rich text and `json-structure` values keep their shape. Strings under keys such as `type` and `format` stay, and every other string becomes the fixed text.
+- The engine does not restore, dump, copy or swap anything. That is the next slice.
+
 The design for the rest is in `docs/design.md`.
 
 ## Install or build
 
-Not published yet. To build from a clone: `npm ci`, `npm run typecheck`, `npm test`, `npm run build`. Node 22 or newer.
+Not published yet. To build from a clone: `npm ci`, `npm run typecheck`, `npm test`, `npm run build`. Node 22 or newer. The database tests start a throwaway MongoDB 7 in Docker and remove it when they end. Without Docker they are skipped with a message.
 
 ## Commands
 

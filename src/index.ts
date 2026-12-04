@@ -1,3 +1,6 @@
 export * from './types.js'
 export * from './flag.js'
 export * from './fakers/index.js'
+export * from './plan.js'
+export * from './walk.js'
+export * from './engine/index.js'
