@@ -29,9 +29,9 @@ Rules: **keep** (value stays), **fake** (replaced by a keyed, consistent fake), 
 | `postal-code` | coarse: first 3 characters | The length is a plugin setting. |
 | `geo-point` | coarse: 1 decimal place | Payload `point` fields and latitude and longitude number pairs. About 11 km. |
 | `birth-date` | coarse: the real month and year stay, the day is made up (owner, 2026-12-03) | Reachable only by a tag. The made-up day comes from the keyed hash, so it is stable inside one run and always a valid day for that month. |
-| `free-text` | text | Notes, messages, comments, bios. |
+| `free-text` | text | Notes, messages, comments, bios. A field with a unique index (a username or slug) cannot take one fixed line, so it is faked from the keyed hash, as `email` is. The run builds the indexes on the temp database, so a duplicate key fails before step 5. |
 | `url-personal` | fake: `https://example.invalid/<hash>` | Social links and personal sites. |
-| `upload` | keep the record; the file points at a placeholder | File bytes are never copied. File name, alt text and caption are faked or blanked on private uploads. |
+| `upload` | keep the record; the file points at a placeholder | File bytes are never copied. The upload system fields (`filename`, `url`, `sizes.*.filename`) can hold personal names, so file names are blanked or faked on every upload collection, and kept only on a collection the host tags public. Alt text and caption follow the `free-text` rule. |
 | `secret` | drop | Password hashes, salts, sessions, tokens, keys, codes, payment ids, credentials. Not overridable. |
 | `network-id` | drop | IP address, user agent. |
 | `label` | keep | Names of things, codes, plain labels. |
@@ -59,7 +59,7 @@ An untagged `code` field and an unlabelled `json` field have no type. They stop 
 
 A `number`, `date`, `select` or `radio` field can hold a birth year, a salary, a gender or a latitude and longitude pair, so it never defaults to keep on its own. These rules decide where it can:
 
-- **Person collections:** every auth collection is a person collection automatically. A host list of further person collections can only add to them, never remove one. In a person collection these four types, and `checkbox`, need a tag.
+- **Person collections:** every auth collection is a person collection automatically. A host list of further person collections can only add to them, never remove one. In a person collection these four types need a tag. `checkbox` keeps everywhere, since it holds only on or off.
 - **Other collections:** the walker fails on a `number`, `date`, `select` or `radio` it can't place, unless the collection carries `scrubCollection('no-personal-data')`. That tag lets the four types default to keep inside it. The tag is a host's statement about the whole collection, and it appears in the report with its reason.
 - **Number pairs:** a latitude and longitude pair is detected before the number default applies and is treated as `geo-point`.
 
@@ -127,7 +127,6 @@ A kept real email means the test site can send real mail to a real person. This 
 - The docs tell the host to stop outgoing mail on the test site before the first copy: set the mail adapter to a log-only or catch-all transport in the test environment, or remove the mail credentials there.
 - Carry-over, post-copy commands and scheduled jobs on the test site are covered by the same warning.
 
-Declined (owner, 2026-12-03: "Warn only"): Simon proposed that the host attest a send guard in the copy config, with the run refusing to keep any real email when it is missing. The design only warns and counts. The run never refuses over mail.
 
 ## Subject links and mixed records
 
@@ -176,14 +175,18 @@ The copy is a Node CLI, `payload-scrub copy --config scrub.config.ts`, over `mon
 2. Restore it into a temp database on a throwaway MongoDB.
 3. Read the flag changes with `latestFlagChanges`, then scrub in place, collection by collection, by data type. The flag read always comes first, because the scrub changes the audit collection.
 4. Run the checks and write the report.
-5. Dump the scrubbed temp database and restore it on the target cluster as a stage database.
-6. Run the checks again on the stage database. Counts must match.
-7. Check that maintenance mode is on. The swap refuses to start unless it is (owner, 2026-12-03: "Required (Recommended)"). Then swap each collection: rename the live one to its `prev` name, then rename the stage one to the live name. A collection is briefly missing between the two renames, which is why maintenance mode is required. The state of each collection is written to the swap journal as it changes. The host keeps maintenance mode on until indexes are built and the smoke check passes.
+5. Dump the scrubbed temp database and restore it into the target database under a stage prefix, for example `_scrub_stage_<collection>`. Every rename then stays inside one database, because hosted clusters commonly refuse a rename across databases.
+6. Merge the carry-over documents into the stage collections (see Carry-over), then run the checks again on the stage collections. Counts must match, less the carry-over rows.
+7. Check that maintenance mode is on. The swap refuses to start unless it is (owner, 2026-12-03: "Required (Recommended)"). Then swap each collection: rename the live one to its `prev` name, then rename the stage one to the live name. A collection is briefly missing between the two renames, which is why maintenance mode is required. Before the first rename, the run looks for any `prev` collection left by an earlier run, using the journal and the prefix. If one exists, the swap refuses to start and the report names it. The host rolls back or drops it by hand, since it may hold the only old copy. The run never picks a new `prev` name. The state of each collection is written to the swap journal as it changes. The host keeps maintenance mode on until indexes are built and the smoke check passes.
 8. Run the host's post-copy commands (carry-over, re-seed, index build). Drop the `prev` collections only after every command has succeeded. If one fails, keep `prev` and report it.
 
-Most hosted MongoDB services cannot rename a whole database, so the swap works per collection.
+Most hosted MongoDB services cannot rename a whole database, so the swap works per collection inside the target database.
 
-Inputs from the host config: where the archive comes from, the temp and stage names, the allowed target names and hosts, carry-over collections, and the post-copy commands. The CLI refuses to run when the target is not on the host's allow-list. The source is never an allowed target.
+Inputs from the host config: where the archive comes from, the temp name, the stage prefix, the allowed target names and hosts, carry-over collections, and the post-copy commands. The CLI refuses to run when the target is not on the host's allow-list. The source is never an allowed target.
+
+A name and host string can be spoofed, since a different hostname can reach the same cluster. So the allow-list also needs a **sentinel document**, which the host places in each allowed target. The CLI checks that the sentinel exists on the target and is absent from the source archive. With no sentinel, it refuses.
+
+The temp database holds every real value. The CLI refuses a temp host that is not loopback or an ephemeral container, and refuses any temp host equal to the source or the target. A killed run's temp data stays until the next run removes it by manifest, and a runner that is thrown away after each run avoids the wait.
 
 ### Fakes
 
@@ -191,7 +194,7 @@ Fakes come from HMAC-SHA256 of the normalized value, keyed with a random key mad
 
 ### Carry-over
 
-Hosts can name collections or documents on the target that survive a copy, such as test-only accounts and switch settings. They are set aside before the swap and restored after it.
+Hosts can name collections or documents on the target that survive a copy, such as test-only accounts and switch settings. They are set aside before the swap and merged into the stage collections, so the live site never lacks them. On a clash on `_id` or on a unique field, the carry-over document wins and the scrubbed row is dropped and counted. A carry-over document that links to a row that no longer exists is reported, and the run stops.
 
 ### Things that are never copied
 
@@ -202,7 +205,7 @@ Fields of type `secret` are dropped for everyone, flagged records included. Webh
 Every check must pass. A failure stops the run before the target is touched.
 
 1. The archive is the one the host configured and is within its age limit.
-2. The target name and host are on the allow-list, and differ from the source.
+2. The target name and host are on the allow-list, differ from the source, and the sentinel document is on the target and absent from the source. The temp host is loopback or ephemeral.
 3. Type coverage is complete: `findUntypedFields` returns nothing, and no collection in the data lacks a rule.
 4. Document counts per collection match the source, less collections marked as not copied.
 5. Leak sweep: every string in the scrubbed copy is searched for the original email, name, phone and postal values of each scrubbed person (held in memory as hashes), and for any email-shaped value that does not end in `.invalid` outside flagged records. The sweep normalizes case and Unicode and covers file names and kept strings. Zero hits.
@@ -210,7 +213,7 @@ Every check must pass. A failure stops the run before the target is touched.
 7. Each flagged record copied real passes the flag check described above.
 8. Relationship integrity: no new broken links compared with the source.
 9. Free space on the runner and the target covers the stage copy and the `prev` collections.
-10. The stage database passes the same checks as the temp one.
+10. The stage collections pass the same checks as the temp ones.
 
 The report is written as `report.json` and `report.md` and printed in the run log. It holds counts and never a real value:
 
@@ -226,7 +229,7 @@ The report is written as `report.json` and `report.md` and printed in the run lo
 ## Failed runs and clean-up
 
 - Before anything is created, the run writes a manifest listing each path, database name and container it will create, and adds each entry as it is made.
-- A `finally` step removes only what the manifest lists: the temp database, scratch files, the stage database. It does not delete by name pattern.
+- A `finally` step removes only what the manifest lists: the temp database, scratch files, the stage collections. It does not delete by name pattern.
 - A failure before the swap leaves the target untouched.
 - A swap journal sits beside the manifest. It holds one state per collection: untouched, old moved to `prev`, new in place, or done.
 - A failure during the swap reads the journal and renames the collections already swapped back from `prev`, then cleans up. If the rollback fails, the report states which collections are in which state and the run ends with a failing status.
@@ -298,11 +301,11 @@ The plugin stays 0.x until it has seen real use. Releases follow the standard Pa
 
 ## Open questions
 
-Ruled by the owner on 2026-12-03 and folded in above: real email for flagged accounts, free text in kept-real records, birth dates as month and year with a made-up day ("Keep month and year"), maintenance mode required for the swap, and warn only for the mail send guard. Nothing from the owner is still open here.
+Ruled on 2026-12-03 and folded in above: real email for flagged accounts, free text in kept-real records, birth dates as month and year with a made-up day ("Keep month and year"), maintenance mode required for the swap, and warn only for mail. Head of Tools answered the six questions below at the second review. Nothing is open with the owner.
 
-1. Postal code length: 3 characters is the proposed default. Should the plugin offer a country-only mode?
-2. A `contact-text` type for free-form fields that may hold an email, a phone or a name, scrubbed by what the value looks like.
-3. A `reference-number` type, so tracking and shipment numbers can be faked.
-4. Member and keeper ids that name a person without a name: keep by default, since links must hold. Does the host need a way to fake them?
-5. Whether the engine should take a per-collection list of version collections, or always derive them from the parent's name.
-6. Whether the CLI should read the source archive from a path only, or also from a URL.
+1. Postal code: keep 3 characters. No country-only mode until a host asks.
+2. `contact-text`: skipped. Matching by what a value looks like fails open, and `free-text` replacement already covers these fields. A type for fields that must keep a validated shape can come later.
+3. Reference numbers such as tracking or shipment numbers: no type. Hosts tag them `label`, or a keyed faker is added when a host needs one.
+4. Ids that name a person: internal database ids stay, since links must hold. An `external-id` type, faked by keyed hash with the format kept, covers ids that mean something outside the database. A field that looks like one and has no tag fails the walker.
+5. Version collections: always derived from the parent's name, and one whose parent is missing is dropped.
+6. Archive source: a path only. Fetching a URL adds credentials and request risks the tool does not need.
