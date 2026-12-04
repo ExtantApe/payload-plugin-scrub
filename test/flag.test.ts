@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ScrubConfigError, evaluateEligibility, flagField } from '../src/index.js'
+import { mergeRecord } from '../src/flag.js'
 
 type Doc = { role?: string; adult?: boolean }
 const allow = () => true
@@ -196,6 +197,51 @@ describe('validate', () => {
     expect(await validate(true, { id: '1', data: { adult: true, keepReal: true } })).toEqual(
       expect.stringContaining('cannot be kept real'),
     )
+  })
+
+  describe('nested groups', () => {
+    type Nested = { profile?: { a?: boolean; b?: boolean; list?: number[] } }
+    const check = (d: Nested) => d.profile?.a === true && d.profile?.b === true
+    const build = (doc: Nested) => flagField<Nested>({ access: allow, isEligible: check, readRecord: async () => ({ id: '1', ...doc }) })
+    const refused = expect.stringContaining('cannot be kept real')
+
+    it('keeps the rest of a stored group when a save sends part of it', async () => {
+      const { validate } = build({ profile: { a: true, b: true } })
+      expect(await validate(true, { id: '1', data: { profile: { a: true } } })).toBe(true)
+    })
+
+    it('refuses when the part sent, joined to the stored group, makes the record ineligible', async () => {
+      // Eligible unless both fields are set. The part sent looks fine on its own: only the merge shows both set.
+      const bothSet = (d: Nested) => !(d.profile?.a === true && d.profile?.b === true)
+      const { validate } = flagField<Nested>({ access: allow, isEligible: bothSet, readRecord: async () => ({ id: '1', profile: { a: true, b: false } }) })
+      expect(await validate(true, { id: '1', data: { profile: { b: true } } })).toEqual(refused)
+      expect(await validate(true, { id: '1', data: { profile: { b: false } } })).toBe(true)
+    })
+
+    it('refuses a stored record that is ineligible, even if the part sent fixes one field', async () => {
+      const { validate } = build({ profile: { a: false, b: true } })
+      expect(await validate(true, { id: '1', data: { profile: { a: true } } })).toEqual(refused)
+    })
+
+    it('replaces arrays and leaves its inputs unchanged', () => {
+      const record = { profile: { a: true, b: true, list: [1, 2, 3] } }
+      const incoming = { profile: { list: [9] } }
+      expect(mergeRecord(record, incoming)).toEqual({ profile: { a: true, b: true, list: [9] } })
+      expect(record.profile.list).toEqual([1, 2, 3])
+      expect(incoming).toEqual({ profile: { list: [9] } })
+    })
+
+    it('ignores prototype keys in the incoming data', async () => {
+      const incoming = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}},"profile":{"__proto__":{"polluted":true}}}')
+      const merged = mergeRecord({ profile: { a: true } }, incoming)
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+      expect(Object.keys(merged)).toEqual(['profile'])
+      expect(Object.getPrototypeOf(merged)).toBe(Object.prototype)
+      expect(Object.getPrototypeOf(merged.profile)).toBe(Object.prototype)
+      expect(Object.keys(merged.profile as object)).toEqual(['a'])
+      const { validate } = build({ profile: { a: true, b: true } })
+      expect(await validate(true, { id: '1', data: incoming })).toBe(true)
+    })
   })
 
   it('refuses a reader result that is empty, an array, not an object or the wrong record', async () => {

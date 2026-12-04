@@ -85,19 +85,24 @@ describe('fakers', () => {
     const areas = new Set<string>()
     for (let i = 0; i < 5000; i++) {
       const out = fakePhone(keyA, `+1 202 555 ${i}`)
-      expect(out).toMatch(/^\+1 [2-9]\d\d 555 01\d\d x\d{5}$/)
+      expect(out).toMatch(/^\+1 [2-3]\d\d 555 01\d\d x\d{5}$/)
       areas.add(out.slice(3, 6))
     }
-    expect(areas.size).toBeGreaterThan(500)
-    for (const a of areas) expect(a.slice(1)).not.toBe('11')
+    // Every code in the fixed list of US geographic codes turns up, and nothing else does.
+    expect(areas.size).toBe(48)
+    for (const a of areas) {
+      expect(Number(a)).toBeGreaterThanOrEqual(201)
+      expect(Number(a)).toBeLessThanOrEqual(314)
+      expect(a.slice(1)).not.toBe('11')
+    }
   })
 
-  it('collides almost never over 50,000 distinct inputs', () => {
-    // About 7.9 billion values, so about 0.2 collisions are expected by chance. The key is fixed,
+  it('collides almost never over 10,000 distinct inputs', () => {
+    // About 480 million values, so about 0.1 collisions are expected by chance. The key is fixed,
     // so the count is the same on every run.
     const seen = new Set<string>()
     let collisions = 0
-    for (let i = 0; i < 50_000; i++) {
+    for (let i = 0; i < 10_000; i++) {
       const out = fakePhone(keyA, `person-${i}`)
       if (seen.has(out)) collisions++
       seen.add(out)
@@ -173,6 +178,19 @@ describe('coarse rules', () => {
     expect(coarsePostalCode('1234567890')).toBe('123')
     expect(coarsePostalCode('12345 6789')).toBe('123')
     expect(coarsePostalCode('1234567890', 3).length).toBeLessThanOrEqual(3)
+  })
+
+  it('slices a postal code by whole characters, so an emoji is never split', () => {
+    expect(coarsePostalCode('😀AB12')).toBe('😀AB')
+    expect(coarsePostalCode('😀😀😀😀', 2)).toBe('😀😀')
+    expect(coarsePostalCode('😀😀')).toBe('😀')
+    expect(coarsePostalCode('😀')).toBe('')
+    // Spaces dropped, then 3 characters kept of a 5-character code.
+    expect(coarsePostalCode('A😀 B😀')).toBe('A😀B')
+    const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+    for (const out of [coarsePostalCode('😀AB12'), coarsePostalCode('😀😀😀😀', 2)]) {
+      expect(out).not.toMatch(lone)
+    }
   })
 
   it('refuses a bad postal length and a non-string', () => {
