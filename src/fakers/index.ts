@@ -32,15 +32,16 @@ export function fakeOrgName(key: RunKey, value: string): string {
   return `${pick(h, 0, ORG_WORDS)} ${pick(h, 1, ORG_WORDS)} ${pick(h, 2, ORG_SUFFIXES)}`
 }
 
-// Area codes 200 to 999 without the N11 service codes (211, 311, and so on): 792 of them.
+// Area codes 200 to 499 without the N11 service codes (211, 311, and so on) and 456: 296 of them.
+// Nothing from 500 up is used, so no 5XX, 600, 700, toll-free (800 to 899) or premium (900 to 999) code.
 const AREA_CODES: number[] = []
-for (let a = 200; a <= 999; a++) if (a % 100 !== 11) AREA_CODES.push(a)
+for (let a = 200; a <= 499; a++) if (a % 100 !== 11 && a !== 456) AREA_CODES.push(a)
 
 /**
  * `+1 NXX 555 01xx x12345`: an area code from the hash, the number range reserved for fiction, and a
  * 5-digit extension from the hash. The reserved range alone has 100 numbers per area code, which
  * would collide often; the extension keeps the full value distinct while the number itself can
- * never ring a real line. About 7.9 billion values.
+ * never ring a real line. About 3.0 billion values.
  */
 export function fakePhone(key: RunKey, value: string): string {
   if (str('phone', value).trim() === '') return ''
@@ -95,8 +96,9 @@ export function coarsePostalCode(value: string, length = 3): string {
   if (!Number.isInteger(length) || length < 1 || length > 3) {
     throw new ScrubConfigError('postal code length must be a whole number from 1 to 3')
   }
-  const compact = str('postal-code', value).replace(/\s+/g, '')
-  return compact.slice(0, Math.min(length, Math.max(compact.length - 1, 0)))
+  // Counted in whole characters (code points), so a character outside the basic plane is never split.
+  const compact = Array.from(str('postal-code', value).replace(/\s+/g, ''))
+  return compact.slice(0, Math.min(length, Math.max(compact.length - 1, 0))).join('')
 }
 
 /** Rounds one latitude or longitude to 1 decimal place, about 11 km. Out-of-range values throw. */

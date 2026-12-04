@@ -2,6 +2,12 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-04, round 3: after the follow-up fixes
+
+- Promises covered by tests: fake phones use only area codes 200 to 499 without N11 and 456, with at most one collision over 50,000 inputs; the flag check sees the stored record with nested groups merged, so a partial group update is judged on the whole group; arrays are replaced; prototype keys are ignored and no prototype is changed; a postal code is cut by whole characters.
+- Gaps added: tests for each of those, including a stored record that is ineligible while the update fixes one field.
+- Gaps skipped: whether Payload passes the merged document to validate, which needs a running Payload; the walker, the engine, the checks and the copy pipeline, which are not built yet.
+
 ## 2026-12-04, round 2: after the second review
 
 - Promises covered by tests: turning the flag on needs both the stored record and the record as it will be after the save to be eligible; a reader result that is empty, an array, not an object or for another id is refused; the access function grants only on an exact true; a phone fake carries an area code, an extension and no service area code, with at most one collision over 50,000 inputs; a postal code never keeps more than 3 characters or the whole code.

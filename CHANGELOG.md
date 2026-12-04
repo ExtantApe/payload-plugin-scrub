@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Follow-up fixes.** Three corrections to the first slice.
+  - **Phones.** Area codes now come from 200 to 499 only (no N11, no 456), so a fake number never falls in a toll-free, premium or other special range. About 3.0 billion values; 50,000 distinct inputs still collide at most once.
+  - **Flag merge.** The record checked when the flag is turned on is now the stored record with the incoming data deep-merged over it. A save that sends part of a group keeps the rest of the stored group. Arrays are replaced, and `__proto__`, `constructor` and `prototype` keys are skipped. Both the stored record and the merged result must still be eligible.
+  - **Postal codes.** `coarsePostalCode` cuts by whole characters, so a code that starts with an emoji no longer comes back as half a character.
+  - Tested: unit tests on made-up values for the area-code range, a partial group update that changes a checked field (refused) and one that does not (accepted), a stored record that is ineligible, array replacement, inputs left unchanged, prototype keys, and emoji-first and mixed-length postal codes.
+  - Not tested: whether Payload passes the merged document to `validate` (the plugin does not depend on it); the flag field inside a running Payload config.
 - **Package scaffolding.** TypeScript, ESM, Node 22 or newer, Vitest, build to `dist`. The package stays `private` until the first release.
 - **Data types and defaults** (`src/types.ts`). 17 data types with one rule each, the defaults table for Payload field types, and `resolveField`, which places one field or reports why it can't. `number`, `date`, `select` and `radio` never default to keep outside a collection stated to hold no personal data, and a person collection needs a tag on them and on every `checkbox`.
 - **Tag API.** `scrubTag`, `scrubOverride(rule, reason)` and `scrubCollection(kind, reason)`. An unknown tag, a tag on a container, an override with no reason and an override that needs a faker the type lacks all come back as untyped. An override on a `secret` is ignored and flagged.

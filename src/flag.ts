@@ -62,6 +62,33 @@ export function evaluateEligibility<Doc>(isEligible: ((doc: Doc) => boolean) | u
   }
 }
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+/**
+ * The stored record with the incoming changes laid over it. Plain objects merge key by key, so a
+ * save that sends part of a group keeps the rest of the stored group. Arrays and other values
+ * replace. The keys `__proto__`, `constructor` and `prototype` are skipped. Neither input is changed.
+ */
+export function mergeRecord(stored: unknown, incoming: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const source of [stored, incoming]) {
+    if (typeof source !== 'object' || source === null || Array.isArray(source)) continue
+    for (const key of Object.keys(source)) {
+      if (UNSAFE_KEYS.has(key)) continue
+      const next = (source as Record<string, unknown>)[key]
+      const prev = out[key]
+      out[key] = isPlainObject(next) ? mergeRecord(isPlainObject(prev) ? prev : {}, next) : next
+    }
+  }
+  return out
+}
+
 const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 const RESERVED_NAMES = new Set(['__proto__', 'constructor', 'prototype'])
 const REFUSED = 'This record cannot be kept real on test copies.'
@@ -175,7 +202,7 @@ export function flagField<Doc = Record<string, unknown>>(options: FlagOptions<Do
       }
       // Both the record as stored and the record as it will be after this save must be eligible.
       const incoming = typeof args?.data === 'object' && args.data !== null && !Array.isArray(args.data) ? args.data : {}
-      const merged = { ...stored, ...incoming, [name]: true } as Doc
+      const merged = { ...mergeRecord(stored, incoming), [name]: true } as Doc
       if (!evaluateEligibility(isEligible, stored)) return REFUSED
       return evaluateEligibility(isEligible, merged) ? true : REFUSED
     },

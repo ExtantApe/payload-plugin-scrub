@@ -85,15 +85,20 @@ describe('fakers', () => {
     const areas = new Set<string>()
     for (let i = 0; i < 5000; i++) {
       const out = fakePhone(keyA, `+1 202 555 ${i}`)
-      expect(out).toMatch(/^\+1 [2-9]\d\d 555 01\d\d x\d{5}$/)
+      expect(out).toMatch(/^\+1 [2-4]\d\d 555 01\d\d x\d{5}$/)
       areas.add(out.slice(3, 6))
     }
-    expect(areas.size).toBeGreaterThan(500)
-    for (const a of areas) expect(a.slice(1)).not.toBe('11')
+    expect(areas.size).toBeGreaterThan(250)
+    for (const a of areas) {
+      expect(a.slice(1)).not.toBe('11')
+      expect(Number(a)).toBeGreaterThanOrEqual(200)
+      expect(Number(a)).toBeLessThan(500)
+      expect(a).not.toBe('456')
+    }
   })
 
   it('collides almost never over 50,000 distinct inputs', () => {
-    // About 7.9 billion values, so about 0.2 collisions are expected by chance. The key is fixed,
+    // About 3.0 billion values, so about 0.4 collisions are expected by chance. The key is fixed,
     // so the count is the same on every run.
     const seen = new Set<string>()
     let collisions = 0
@@ -173,6 +178,19 @@ describe('coarse rules', () => {
     expect(coarsePostalCode('1234567890')).toBe('123')
     expect(coarsePostalCode('12345 6789')).toBe('123')
     expect(coarsePostalCode('1234567890', 3).length).toBeLessThanOrEqual(3)
+  })
+
+  it('slices a postal code by whole characters, so an emoji is never split', () => {
+    expect(coarsePostalCode('😀AB12')).toBe('😀AB')
+    expect(coarsePostalCode('😀😀😀😀', 2)).toBe('😀😀')
+    expect(coarsePostalCode('😀😀')).toBe('😀')
+    expect(coarsePostalCode('😀')).toBe('')
+    // Spaces dropped, then 3 characters kept of a 5-character code.
+    expect(coarsePostalCode('A😀 B😀')).toBe('A😀B')
+    const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+    for (const out of [coarsePostalCode('😀AB12'), coarsePostalCode('😀😀😀😀', 2)]) {
+      expect(out).not.toMatch(lone)
+    }
   })
 
   it('refuses a bad postal length and a non-string', () => {
