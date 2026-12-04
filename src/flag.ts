@@ -10,18 +10,35 @@ export type FlagChange<Doc = Record<string, unknown>> = {
   req: unknown
 }
 
+export type FlagAccess = (args: unknown) => boolean | Promise<boolean>
+
+export type ReadRecord<Doc> = (args: {
+  id: string | number
+  req: unknown
+}) => Doc | null | undefined | Promise<Doc | null | undefined>
+
 export type FlagOptions<Doc = Record<string, unknown>> = {
   /** Field name. Defaults to `keepReal`. */
   name?: string
   /** Admin label. Defaults to "Keep my real data on test copies". */
   label?: string
-  /** A Payload field-access object. The plugin carries no role names, so the host supplies this. */
-  access?: Record<string, unknown>
   /**
-   * Says whether this record may be flagged at all. Pure: it gets the raw document and nothing
-   * else, since it also runs in the copy tool. Left out, nothing is eligible.
+   * Who may turn the flag on or off. A Payload field-access function, applied to create and update.
+   * Required: the plugin carries no role names, so the host decides.
+   */
+  access: FlagAccess
+  /**
+   * Says whether a stored record may be flagged at all. Pure: it gets the record as stored and
+   * nothing else, since it also runs in the copy tool. Left out, nothing is eligible.
    */
   isEligible?: (doc: Doc) => boolean
+  /**
+   * Loads the stored record by id, for the eligibility check. Required unless `collection` is
+   * given, in which case the record is read with `req.payload.findByID`.
+   */
+  readRecord?: ReadRecord<Doc>
+  /** The slug of the collection the flag sits in. Used by the default record reader. */
+  collection?: string
   /** Runs when the flag changes. The host writes its own audit entry here. */
   onFlagChange?: (change: FlagChange<Doc>) => void | Promise<void>
   /** Make the field read-only in the admin, for example everywhere except production. */
@@ -32,8 +49,8 @@ export const DEFAULT_FLAG_NAME = 'keepReal'
 export const DEFAULT_FLAG_LABEL = 'Keep my real data on test copies'
 
 /**
- * Whether a record may be flagged. Fails closed: a missing function, a function that throws,
- * and any answer other than exactly `true` all mean not eligible.
+ * Whether a record may be flagged. A missing function, a function that throws, and any answer
+ * other than exactly `true` all mean not eligible.
  */
 export function evaluateEligibility<Doc>(isEligible: ((doc: Doc) => boolean) | undefined, doc: Doc): boolean {
   if (typeof isEligible !== 'function') return false
@@ -45,8 +62,10 @@ export function evaluateEligibility<Doc>(isEligible: ((doc: Doc) => boolean) | u
 }
 
 const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+const RESERVED_NAMES = new Set(['__proto__', 'constructor', 'prototype'])
+const REFUSED = 'This record cannot be kept real on test copies.'
 
-type ValidateArgs = { data?: unknown; siblingData?: unknown }
+type ValidateArgs = { id?: unknown; data?: unknown; siblingData?: unknown; req?: unknown }
 type HookArgs = { value?: unknown; previousValue?: unknown; data?: unknown; siblingData?: unknown; req?: unknown }
 
 export type FlagField = {
@@ -55,35 +74,66 @@ export type FlagField = {
   label: string
   defaultValue: false
   index: false
-  access?: Record<string, unknown>
-  admin: { readOnly: boolean; position: 'sidebar'; description: string; disableListColumn: false; disableListFilter: false }
+  access: { create: FlagAccess; update: FlagAccess }
+  admin: {
+    readOnly: boolean
+    position: 'sidebar'
+    description: string
+    disableListColumn: false
+    disableListFilter: false
+  }
   custom: { scrubFlag: true }
-  validate: (value: unknown, args?: ValidateArgs) => true | string
+  validate: (value: unknown, args?: ValidateArgs) => Promise<true | string>
   hooks: { afterChange: Array<(args: HookArgs) => Promise<unknown> | unknown> }
 }
 
 /**
- * The checkbox the plugin adds to the person collection. It defaults to off, so a new,
- * migrated or imported record is unflagged. The validate hook refuses a flag on a record that
- * is not eligible. Leaving a flag off is always allowed.
+ * The checkbox the plugin adds to the person collection. It defaults to off, so a new, migrated
+ * or imported record is unflagged. Turning it on is refused unless the record already stored under
+ * that id is eligible, so what the request says about itself does not count. A new record, a missing
+ * id, a record that cannot be read and a reader that throws are all refused. Leaving the flag off
+ * is always allowed.
  */
-export function flagField<Doc = Record<string, unknown>>(options: FlagOptions<Doc> = {}): FlagField {
+export function flagField<Doc = Record<string, unknown>>(options: FlagOptions<Doc>): FlagField {
   const name = options.name ?? DEFAULT_FLAG_NAME
-  if (!FIELD_NAME.test(name)) throw new ScrubConfigError(`flag: ${JSON.stringify(name)} is not a usable field name`)
+  if (!FIELD_NAME.test(name) || RESERVED_NAMES.has(name)) {
+    throw new ScrubConfigError(`flag: ${JSON.stringify(name)} is not a usable field name`)
+  }
+  if (typeof options.access !== 'function') {
+    throw new ScrubConfigError('flag: access is required and must be a function that says who may change the flag')
+  }
   if (options.isEligible !== undefined && typeof options.isEligible !== 'function') {
     throw new ScrubConfigError('flag: isEligible must be a function')
   }
   if (options.onFlagChange !== undefined && typeof options.onFlagChange !== 'function') {
     throw new ScrubConfigError('flag: onFlagChange must be a function')
   }
-  const { isEligible, onFlagChange } = options
+  if (options.readRecord !== undefined && typeof options.readRecord !== 'function') {
+    throw new ScrubConfigError('flag: readRecord must be a function')
+  }
+  const { isEligible, onFlagChange, access, collection } = options
+  let readRecord: ReadRecord<Doc>
+  if (options.readRecord) {
+    readRecord = options.readRecord
+  } else if (typeof collection === 'string' && collection !== '') {
+    readRecord = async ({ id, req }) => {
+      const payload = (req as { payload?: { findByID?: (args: unknown) => Promise<Doc> } } | null)?.payload
+      if (!payload || typeof payload.findByID !== 'function') return undefined
+      return payload.findByID({ collection, id, depth: 0, overrideAccess: true, req })
+    }
+  } else {
+    throw new ScrubConfigError(
+      'flag: give a readRecord function or the collection slug, so the stored record can be checked',
+    )
+  }
 
-  const field: FlagField = {
+  return {
     name,
     type: 'checkbox',
     label: options.label ?? DEFAULT_FLAG_LABEL,
     defaultValue: false,
     index: false,
+    access: { create: access, update: access },
     admin: {
       readOnly: options.readOnly === true,
       position: 'sidebar',
@@ -92,11 +142,19 @@ export function flagField<Doc = Record<string, unknown>>(options: FlagOptions<Do
       disableListFilter: false,
     },
     custom: { scrubFlag: true },
-    validate: (value, args) => {
+    validate: async (value, args) => {
       if (value === false || value === undefined || value === null) return true
       if (value !== true) return 'The flag must be on or off.'
-      const doc = (args?.data ?? args?.siblingData ?? {}) as Doc
-      return evaluateEligibility(isEligible, doc) ? true : 'This record cannot be kept real on test copies.'
+      const id = args?.id
+      if (!((typeof id === 'string' && id !== '') || (typeof id === 'number' && Number.isFinite(id)))) return REFUSED
+      let stored: Doc | null | undefined
+      try {
+        stored = await readRecord({ id, req: args?.req })
+      } catch {
+        return REFUSED
+      }
+      if (stored === null || stored === undefined || typeof stored !== 'object') return REFUSED
+      return evaluateEligibility(isEligible, stored) ? true : REFUSED
     },
     hooks: {
       afterChange: [
@@ -111,6 +169,4 @@ export function flagField<Doc = Record<string, unknown>>(options: FlagOptions<Do
       ],
     },
   }
-  if (options.access !== undefined) field.access = options.access
-  return field
 }

@@ -39,10 +39,20 @@ describe('seeding', () => {
   })
 
   it('refuses a missing, short or non-buffer key', () => {
-    for (const bad of [undefined, null, 'secretsecretsecret', Buffer.alloc(0), Buffer.alloc(15)]) {
+    for (const bad of [undefined, null, 'secretsecretsecret', Buffer.alloc(0), Buffer.alloc(15), Buffer.alloc(16, 1), Buffer.alloc(33, 1)]) {
       expect(() => fakeEmail(bad as never, 'a@b.test')).toThrow(ScrubConfigError)
       expect(() => coarseBirthDate(bad as never, '2001-04-17')).toThrow(ScrubConfigError)
     }
+  })
+
+  it('refuses an all-zero key, however it is built', () => {
+    expect(() => fakeEmail(Buffer.alloc(32), 'a@b.test')).toThrow(/all zeros/)
+    expect(() => fakePhone(Buffer.alloc(32, 0), '555')).toThrow(ScrubConfigError)
+    expect(() => coarseBirthDate(Buffer.alloc(32), '2001-04-17')).toThrow(ScrubConfigError)
+    expect(() => fakeEmail(Buffer.alloc(32, 1), 'a@b.test')).not.toThrow()
+    const almost = Buffer.alloc(32)
+    almost[31] = 1
+    expect(() => fakeEmail(almost, 'a@b.test')).not.toThrow()
   })
 
   it('treats case, spacing and Unicode form as the same input', () => {
@@ -71,8 +81,15 @@ describe('fakers', () => {
     expect(fakeOrgName(keyA, 'Example Labs')).toMatch(/^\S+ \S+ \S+$/)
   })
 
-  it('fakes a phone in the fictional 555-01xx range', () => {
-    for (let i = 0; i < 50; i++) expect(fakePhone(keyA, `+1 202 555 ${i}`)).toMatch(/^\+1 555 01\d\d$/)
+  it('fakes a phone in the fictional 555-01xx range, spread over many area codes', () => {
+    const seen = new Set<string>()
+    for (let i = 0; i < 3000; i++) {
+      const out = fakePhone(keyA, `+1 202 555 ${i}`)
+      expect(out).toMatch(/^\+1 [2-9]\d\d 555 01\d\d$/)
+      seen.add(out)
+    }
+    expect(seen.size).toBeGreaterThan(2000)
+    expect(new Set([...seen].map((p) => p.slice(3, 6))).size).toBeGreaterThan(300)
   })
 
   it('fakes a street line and a city', () => {
@@ -126,7 +143,17 @@ describe('coarse rules', () => {
     expect(coarsePostalCode('K1A 0B1')).toBe('K1A')
     expect(coarsePostalCode('90210')).toBe('902')
     expect(coarsePostalCode('90210', 2)).toBe('90')
-    expect(coarsePostalCode('12')).toBe('12')
+  })
+
+  it('never returns a postal code whole, even a short one', () => {
+    expect(coarsePostalCode('12')).toBe('1')
+    expect(coarsePostalCode('K1A')).toBe('K1')
+    expect(coarsePostalCode('K1A 0B1', 6)).toBe('K1A0B')
+    expect(coarsePostalCode('7')).toBe('')
+    expect(coarsePostalCode('  ')).toBe('')
+    for (const code of ['1', '12', '123', '1234', '12345', 'AB1 2CD']) {
+      expect(coarsePostalCode(code, 10)).not.toBe(code.replace(/\s+/g, ''))
+    }
   })
 
   it('refuses a bad postal length and a non-string', () => {

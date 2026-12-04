@@ -171,6 +171,44 @@ describe('resolveField: refusals that fail closed', () => {
   })
 })
 
+describe('resolveField: own properties only', () => {
+  it('ignores a tag or override that sits on the prototype chain', () => {
+    const inheritedTag = Object.create({ scrub: 'email' })
+    expect(resolveField({ type: 'text', custom: inheritedTag }, other)).toMatchObject({
+      type: 'free-text',
+      fellToDefault: true,
+    })
+    const inheritedOverride = Object.create({ scrubOverride: { rule: 'keep', reason: 'inherited' } })
+    const result = resolveField({ type: 'text', custom: inheritedOverride }, other)
+    expect(result).toMatchObject({ rule: 'text' })
+    expect(result).not.toHaveProperty('override')
+  })
+
+  it('ignores an inherited tag on a container and on a number field', () => {
+    const inherited = Object.create({ scrub: 'label' })
+    expect(resolveField({ type: 'group', custom: inherited }, other)).toEqual({ status: 'container' })
+    expect(resolveField({ type: 'number', custom: inherited }, other)).toEqual({
+      status: 'untyped',
+      reason: 'needs-tag-or-collection-statement',
+    })
+  })
+
+  it('ignores an inherited collection statement', () => {
+    const inherited = Object.create({ scrubCollection: { kind: 'no-personal-data', reason: 'x' } })
+    expect(readCollectionTag(inherited)).toBeUndefined()
+    expect(readCollectionTag(scrubCollection('public', 'files are public'))).toEqual({
+      kind: 'public',
+      reason: 'files are public',
+    })
+    expect(readCollectionTag('text')).toBeUndefined()
+    expect(readCollectionTag({ scrubCollection: 'public' })).toBeUndefined()
+  })
+
+  it('still reads an own tag', () => {
+    expect(resolveField({ type: 'text', custom: { scrub: 'label' } }, other)).toMatchObject({ type: 'label' })
+  })
+})
+
 describe('resolveField: tags and overrides', () => {
   it('lets a tag set the type of a number field', () => {
     expect(resolveField({ type: 'number', custom: scrubTag('label') }, person)).toMatchObject({

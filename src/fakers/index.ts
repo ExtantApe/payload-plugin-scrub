@@ -32,11 +32,12 @@ export function fakeOrgName(key: RunKey, value: string): string {
   return `${pick(h, 0, ORG_WORDS)} ${pick(h, 1, ORG_WORDS)} ${pick(h, 2, ORG_SUFFIXES)}`
 }
 
-/** `+1 555 01xx`, the range reserved for fiction. */
+/** `+1 NXX 555 01xx`: an area code from the hash, then the number range reserved for fiction. */
 export function fakePhone(key: RunKey, value: string): string {
   if (str('phone', value).trim() === '') return ''
   const h = keyedHash(key, 'phone', value)
-  return `+1 555 01${String(h.readUInt16BE(0) % 100).padStart(2, '0')}`
+  const area = 200 + (h.readUInt16BE(0) % 800)
+  return `+1 ${area} 555 01${String(h.readUInt16BE(2) % 100).padStart(2, '0')}`
 }
 
 export type FakeStreetAddress = { line1: string; city: string }
@@ -74,12 +75,16 @@ export function fakeUniqueText(key: RunKey, value: string): string {
 
 /* ---------- coarse rules ---------- */
 
-/** Keeps the first `length` characters, 3 by default. Whitespace is dropped first. */
+/**
+ * Keeps the first `length` characters, 3 by default, after dropping whitespace. A code no longer
+ * than `length` loses its last character, so a short code is never returned whole.
+ */
 export function coarsePostalCode(value: string, length = 3): string {
   if (!Number.isInteger(length) || length < 1 || length > 10) {
     throw new ScrubConfigError('postal code length must be a whole number from 1 to 10')
   }
-  return str('postal-code', value).replace(/\s+/g, '').slice(0, length)
+  const compact = str('postal-code', value).replace(/\s+/g, '')
+  return compact.slice(0, Math.min(length, Math.max(compact.length - 1, 0)))
 }
 
 /** Rounds one latitude or longitude to 1 decimal place, about 11 km. Out-of-range values throw. */

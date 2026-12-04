@@ -8,12 +8,13 @@ export function newRunKey(): RunKey {
   return randomBytes(32)
 }
 
-const MIN_KEY_BYTES = 16
+const KEY_BYTES = 32
 
 export function assertKey(key: unknown): asserts key is RunKey {
-  if (!Buffer.isBuffer(key) || key.length < MIN_KEY_BYTES) {
-    throw new ScrubConfigError(`the run key must be a Buffer of at least ${MIN_KEY_BYTES} bytes`)
+  if (!Buffer.isBuffer(key) || key.length !== KEY_BYTES) {
+    throw new ScrubConfigError(`the run key must be a Buffer of exactly ${KEY_BYTES} bytes`)
   }
+  if (key.every((b) => b === 0)) throw new ScrubConfigError('the run key must not be all zeros')
 }
 
 /** Lowercase, trimmed, Unicode-normalized, so small differences in typing give one fake. */

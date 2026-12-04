@@ -121,8 +121,9 @@ export function scrubCollection(kind: CollectionTagKind, reason: string): { scru
 
 /** Reads a collection tag from `custom`. A missing or malformed tag reads as no tag. */
 export function readCollectionTag(custom: unknown): CollectionTag | undefined {
-  const raw = (custom as { scrubCollection?: Partial<CollectionTag> } | null | undefined)?.scrubCollection
-  if (!raw || (raw.kind !== 'no-personal-data' && raw.kind !== 'public')) return undefined
+  if (typeof custom !== 'object' || custom === null || !Object.hasOwn(custom, 'scrubCollection')) return undefined
+  const raw = (custom as { scrubCollection?: Partial<CollectionTag> | null }).scrubCollection
+  if (!raw || typeof raw !== 'object' || (raw.kind !== 'no-personal-data' && raw.kind !== 'public')) return undefined
   if (typeof raw.reason !== 'string' || raw.reason.trim() === '') return undefined
   return { kind: raw.kind, reason: raw.reason }
 }
@@ -174,7 +175,13 @@ export type Resolved =
  */
 export function resolveField(field: FieldLike, ctx: ResolveContext): Resolved {
   const def = defaultFor(field.type)
-  const custom = (field.custom ?? {}) as { scrub?: unknown; scrubOverride?: unknown }
+  // Only the field's own properties count, so nothing is read off the prototype chain.
+  const rawCustom = typeof field.custom === 'object' && field.custom !== null ? field.custom : {}
+  const custom: { scrub?: unknown; scrubOverride?: unknown } = {}
+  if (Object.hasOwn(rawCustom, 'scrub')) custom.scrub = (rawCustom as { scrub?: unknown }).scrub
+  if (Object.hasOwn(rawCustom, 'scrubOverride')) {
+    custom.scrubOverride = (rawCustom as { scrubOverride?: unknown }).scrubOverride
+  }
   const hasTag = custom.scrub !== undefined
 
   if (def.kind === 'container') {

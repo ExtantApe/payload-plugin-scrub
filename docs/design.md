@@ -24,7 +24,7 @@ Rules: **keep** (value stays), **fake** (replaced by a keyed, consistent fake), 
 | `email` | fake: `<hash>@scrub.invalid` | Keyed on the normalized address, so a free-typed address elsewhere matches the account's fake. |
 | `person-name` | fake: first and last name from word lists | The same input gives the same name. Also typed signatures. |
 | `org-name` | fake | Companies, labs, organizations. |
-| `phone` | fake: `+1 555 01xx` pattern | |
+| `phone` | fake: `+1 NXX 555 01xx` pattern, with the area code taken from the keyed hash | |
 | `street-address` | fake lines and city | Region and country stay. |
 | `postal-code` | coarse: first 3 characters | The length is a plugin setting. |
 | `geo-point` | coarse: 1 decimal place | Payload `point` fields and latitude and longitude number pairs. About 11 km. |
