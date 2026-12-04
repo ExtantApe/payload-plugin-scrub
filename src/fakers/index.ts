@@ -33,11 +33,12 @@ export function fakeOrgName(key: RunKey, value: string): string {
 }
 
 // Every area code of the form NXX open to assignment: first digit 2 to 9, middle digit 0 to 8
-// (N9X is reserved for expansion), no N11 service codes (211, 311, and so on) and no 456.
-// 711 codes. The number after the area code is always in the fictional 555-0100 to 555-0199 range.
+// (N9X is reserved for expansion), no N11 service codes (211, 311, and so on), no 456, no toll-free code (800, 833, 844, 855, 866, 877, 888) and no 900.
+// 703 codes. The number after the area code is always in the fictional 555-0100 to 555-0199 range.
 const AREA_CODES: number[] = []
 for (let a = 200; a <= 999; a++) {
-  if (Math.floor(a / 10) % 10 === 9 || a % 100 === 11 || a === 456) continue
+  if (Math.floor(a / 10) % 10 === 9 || a % 100 === 11 || a === 456 || a === 900) continue
+  if ([800, 833, 844, 855, 866, 877, 888].includes(a)) continue
   AREA_CODES.push(a)
 }
 
@@ -45,7 +46,7 @@ for (let a = 200; a <= 999; a++) {
  * `+1 NXX 555 01xx x12345`: an area code from the hash, the number range reserved for fiction, and a
  * 5-digit extension from the hash. The reserved range alone has 100 numbers per area code, which
  * would collide often; the extension keeps the full value distinct while the number itself can
- * never ring a real line. About 7.1 billion values.
+ * never ring a real line. About 7.0 billion values.
  */
 export function fakePhone(key: RunKey, value: string): string {
   if (str('phone', value).trim() === '') return ''

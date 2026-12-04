@@ -92,11 +92,12 @@ describe('fakers', () => {
     for (const a of areas) {
       expect(a.slice(1)).not.toBe('11')
       expect(a).not.toBe('456')
+      expect(['800', '833', '844', '855', '866', '877', '888', '900']).not.toContain(a)
     }
   })
 
   it('collides almost never over 50,000 distinct inputs', () => {
-    // About 7.1 billion values, so about 0.2 collisions are expected by chance. The key is fixed,
+    // About 7.0 billion values, so about 0.2 collisions are expected by chance. The key is fixed,
     // so the count is the same on every run.
     const seen = new Set<string>()
     let collisions = 0
