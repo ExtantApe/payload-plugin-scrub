@@ -1,0 +1,55 @@
+{
+  "name": "@extantape/payload-plugin-scrub",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Scrub for Payload: copy production into test with personal data replaced by consistent fake values, flagged test accounts kept as they are, and a copy that stops on any field the map doesn't cover.",
+  "keywords": [
+    "payload",
+    "payload-plugin",
+    "payloadcms",
+    "mongodb",
+    "anonymize",
+    "test-data",
+    "fake-data",
+    "privacy",
+    "data-masking"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/ExtantApe/payload-plugin-scrub#readme",
+  "bugs": {
+    "url": "https://github.com/ExtantApe/payload-plugin-scrub/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ExtantApe/payload-plugin-scrub.git"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.0"
+  }
+}

@@ -24,9 +24,9 @@ Rules: **keep** (value stays), **fake** (replaced by a keyed, consistent fake), 
 | `email` | fake: `<hash>@scrub.invalid` | Keyed on the normalized address, so a free-typed address elsewhere matches the account's fake. |
 | `person-name` | fake: first and last name from word lists | The same input gives the same name. Also typed signatures. |
 | `org-name` | fake | Companies, labs, organizations. |
-| `phone` | fake: `+1 555 01xx` pattern | |
+| `phone` | fake: `+1 NXX 555 01xx x12345` pattern, with the area code and the 5-digit extension taken from the keyed hash | |
 | `street-address` | fake lines and city | Region and country stay. |
-| `postal-code` | coarse: first 3 characters | The length is a plugin setting. |
+| `postal-code` | coarse: first 3 characters | The length is a plugin setting from 1 to 3, and a shorter code keeps less. |
 | `geo-point` | coarse: 1 decimal place | Payload `point` fields and latitude and longitude number pairs. About 11 km. |
 | `birth-date` | coarse: the real month and year stay, the day is made up (owner, 2026-12-03) | Reachable only by a tag. The made-up day comes from the keyed hash, so it is stable inside one run and always a valid day for that month. |
 | `free-text` | text | Notes, messages, comments, bios. A field with a unique index (a username or slug) cannot take one fixed line, so it is faked from the keyed hash, as `email` is. The run builds the indexes on the temp database, so a duplicate key fails before step 5. |
