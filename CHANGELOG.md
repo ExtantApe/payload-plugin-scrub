@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Staff links.** New option `staff`, beside `subject`, for person links that say who handled a record and not who it is about: `staff: { tickets: ['reviewedBy', 'assignedTo'] }`. Before, such a link counted as a subject, so a flagged reviewer kept a record real when it had no other person link, and an unflagged reviewer made a flagged person's record mixed. A staff link is covered by the walker and ignored by the engine. A link listed in neither `subject` nor `staff` still fails the walker, and a path in both fails with the new reason `subject-and-staff`. A record with only staff links is scrubbed. Leaving `staff` out changes nothing. Both options are passed to `findUntypedFields`, `buildPlan` and `scrubDatabase`.
+  - Tested: 3 walker tests and 4 database tests against a throwaway MongoDB 7 in Docker (a staff link ignored, a flagged reviewer keeping nothing of other people's, a staff-only record scrubbed, the unmarked default unchanged, a link listed nowhere or both ways refused before anything is written). 194 tests pass, twice in a row.
+  - Not tested: a real Payload config with the host's own `reviewedBy` fields, and a polymorphic staff link.
+
 - **Street line type.** A new data type, `street-line`, fakes only the street number and name, and gives the same line a `street-address` tag gives for the same value. A host that keeps the real city, state, postal code and country of a stored address tags those fields `label`. Tested: unit tests for the faker (same line as the full address, empty stays empty) and one document test that fakes name, line and phone and keeps city, state, postal code and country. 187 tests pass. Not tested: a real site's address fields.
 
 ## 0.1.0 (2026-12-05)

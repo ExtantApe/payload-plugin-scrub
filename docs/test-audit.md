@@ -2,6 +2,12 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-05, after staff links
+
+- Promises covered by tests: a link under `staff` is covered by the walker and a link listed nowhere still fails; staff entries that name no collection, no person link, or a path also under `subject` are invalid; leaving `staff` out or empty gives the same result as before; a flagged reviewer keeps neither another person's record nor a record with only staff links; an unflagged reviewer does not make a flagged person's record mixed; the unmarked default still counts a reviewer as a subject; a missing or doubled listing stops the run before anything is written.
+- Gaps added: the 7 tests above, in `test/walk.test.ts` and `test/engine.db.test.ts`. 194 tests in all.
+- Gaps skipped: a polymorphic or many-valued staff link (the engine never reads staff paths, so the subject tests for those shapes cover the reader); a real site's reviewer fields.
+
 ## 2026-12-05, after the street-line type
 
 - Promises covered by tests: `street-line` fakes only the street number and name, gives the same line as a `street-address` tag for the same value, and leaves an empty value empty; a document with a `street-line` field fakes name, line and phone and keeps city, state, postal code and country tagged `label`.
