@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Review fixes for the engine (third pass).**
+  - **Custom ids.** A top-level `id` field that is not a number stops the run (`custom-text-id` in the walker result). Payload stores a custom id in `_id`, which the engine does not scrub, and every link repeats it, so it cannot be scrubbed in place. A number `id` is still left alone. The README says so.
+  - **Numbers in Json.** The structure-number allow-list now applies to rich text only. In free text and `json-structure` every number becomes 0, so `{ field: 'phone', value: 6025550142 }` and `{ start: 2017 }` no longer keep the number. Decimal128, Long, Int32, Double and Timestamp values inside Json become 0, and a Date becomes the epoch date. Ids inside Json stay.
+  - **Late inserts.** The ids are still read once, but the run now compares the document count at the end with the count it expects and stops with an error if they differ, so a document added mid-run is reported, not skipped.
+  - Tested: a text id and an email id refused, a number id allowed; numbers in free-text Json, `json-structure` and rich text; Decimal128, Long, Int32, Date and ObjectId inside Json; a document inserted during the run stops it. 174 tests pass. Not tested: a document deleted mid-run on its own, and a collection written by another process under real load.
+
 - **Review fixes for the engine (second pass).** The engine reads every `_id` first and then fetches documents in batches by `$in`, so mixed id types (ObjectId, string, number) are all scrubbed, and a batch that comes back short stops the run instead of reporting success. A top-level text `id` field is judged like any other field; a number `id` is skipped. In rich text and `json-structure`, numbers become 0 unless they are structure numbers, and a string under a structure key stays only when it is a known structure word, so `alicesmith2017` under `tag` is scrubbed. Tested: 4 new tests (9 documents with mixed ids and batch size 2 all scrubbed, numbers and handle-like strings scrubbed with structure words kept, a text id scrubbed, a number id not judged), 171 in all. Not tested: a batch that comes back short, which needs a database that drops reads.
 
 - **Walker and in-place scrub engine.** `findUntypedFields` (`src/walk.ts`, plan in `src/plan.ts`) and `scrubDatabase` (`src/engine/`). The `mongodb` driver is now a dependency.

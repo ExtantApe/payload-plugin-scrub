@@ -129,7 +129,9 @@ async function rewrite(
   // The ids are read once, up front, and the documents are fetched by `$in` in batches. Paging with `_id: {$gt}`
   // compares ids of one type only, so a collection that mixes number, string and ObjectId ids would stop after
   // the first type and leave the rest unscrubbed (Simon's review of PR 5). A document that is rewritten is not
-  // read again, because the list of ids is fixed. A batch that comes back short fails the run.
+  // read again, because the list of ids is fixed. A batch that comes back short fails the run, and so does a count that
+  // differs at the end, which catches a document added late.
+  let dropped = 0
   const ids = (await col.find({}, { projection: { _id: 1 } }).toArray()).map((d) => d._id)
   for (let from = 0; from < ids.length; from += batchSize) {
     const want = ids.slice(from, from + batchSize)
@@ -144,12 +146,20 @@ async function rewrite(
       if (next === null) {
         ops.push({ deleteOne: { filter: { _id: doc._id } } })
         report.dropped++
+        dropped++
       } else {
         ops.push({ replaceOne: { filter: { _id: doc._id }, replacement: next } })
         report.written++
       }
     }
     await col.bulkWrite(ops, { ordered: true })
+  }
+  // A document added after the ids were read was never scrubbed. The database is meant to be a quiet copy, so a
+  // changed count stops the run.
+  const now = await col.countDocuments({})
+  const expected = ids.length - dropped
+  if (now !== expected) {
+    throw new ScrubEngineError(`${name}: the collection changed during the run (${expected} documents expected at the end, ${now} found), so some data may be left unscrubbed. Throw this database away.`)
   }
 }
 

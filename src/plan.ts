@@ -104,7 +104,7 @@ export type Target = {
 
 /* ---------- problems ---------- */
 
-export type WalkUntypedReason = UntypedReason | 'unnamed-field' | 'unresolved-block' | 'unsafe-name'
+export type WalkUntypedReason = UntypedReason | 'unnamed-field' | 'unresolved-block' | 'unsafe-name' | 'custom-text-id'
 
 export type UntypedField = { kind: TargetKind; slug: string; path: string; fieldType: string; reason: WalkUntypedReason }
 export type MissingSubject = { slug: string; path: string; persons: string[] }
@@ -315,7 +315,12 @@ function buildLevel(fields: readonly ConfigField[], scope: Scope, parentPath: st
     }
     scope.found.add(path)
     // The database's own keys, and the `id` Payload adds to array and block items, are not judged. A top-level `id`
-    // is a field like any other: a text id can hold an email address (Simon's review of PR 5), so it is typed or refused.
+    // that is not a number is a custom id. Payload stores it in `_id`, which the engine does not scrub, and every
+    // relationship to the record repeats it. It can hold an email address, so the collection is refused.
+    if (top && name === 'id' && field.type !== 'number') {
+      issue(scope, path, field, 'custom-text-id')
+      continue
+    }
     if ((top && SYSTEM_KEYS.has(name)) || (top && name === 'id' && field.type === 'number') || (where === 'item' && name === 'id')) continue
     if (top && scope.system?.has(name)) {
       nodes.push(scope.system.get(name) as PlanNode)

@@ -131,6 +131,13 @@ describe('walker', () => {
     expect(findUntypedFields(one([{ name: 'id', type: 'number' }])).untyped).toEqual([])
   })
 
+  it('refuses a collection whose custom id is text, since the id lives in _id and links', () => {
+    const r = findUntypedFields(one([{ name: 'id', type: 'text', custom: scrubTag('label') }, { name: 'x', type: 'text', custom: scrubTag('label') }]))
+    expect(paths(r)).toEqual(['things.id:custom-text-id'])
+    expect(isCovered(r)).toBe(false)
+    expect(paths(findUntypedFields(one([{ name: 'id', type: 'email' }])))).toEqual(['things.id:custom-text-id'])
+  })
+
   it('reports a field with no name and one with an unsafe name', () => {
     const r = findUntypedFields(one([{ type: 'text' }, { name: '__proto__', type: 'text' }]))
     expect(paths(r)).toEqual(['things.(text):unnamed-field', 'things.__proto__:unsafe-name'])

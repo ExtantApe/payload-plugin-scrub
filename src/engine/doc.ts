@@ -65,7 +65,8 @@ const STRUCTURAL_STRINGS: Record<string, ReadonlySet<string>> = {
 }
 // Numbers under these keys are structure (Lexical's version, indent, format bits). Any other number is content.
 const STRUCTURAL_NUMBER_KEYS = new Set(['version', 'format', 'indent', 'detail', 'textFormat', 'start', 'value', 'colSpan', 'rowSpan', 'headerState'])
-const SCALAR_BSON = new Set(['ObjectId', 'ObjectID', 'Decimal128', 'Int32', 'Double', 'Long', 'Timestamp'])
+const ID_BSON = new Set(['ObjectId', 'ObjectID'])
+const NUMBER_BSON = new Set(['Decimal128', 'Int32', 'Double', 'Long', 'Timestamp'])
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
@@ -73,35 +74,41 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
   return proto === Object.prototype || proto === null
 }
 
-function isScalarBson(value: unknown): boolean {
-  if (value instanceof Date) return true
+function bsonTag(value: unknown): string | undefined {
   const tag = (value as { _bsontype?: unknown } | null)?._bsontype
-  return typeof tag === 'string' && SCALAR_BSON.has(tag)
+  return typeof tag === 'string' ? tag : undefined
 }
 
 function scalarish(value: unknown): boolean {
   return !Array.isArray(value) && !isPlainObject(value)
 }
 
-/** Every string inside a value goes through `fn`, except short structural strings under structural keys. */
-function deep(value: unknown, fn: (s: string) => string, key?: string): unknown {
+// Every string inside a value goes through `fn`, except short structural strings under structural keys. Numbers become
+// 0, except that rich text (`keepStructure`) keeps the structure numbers Lexical writes. Number and date types of the
+// database become 0 and the epoch: inside free Json they are content too.
+function deep(value: unknown, fn: (s: string) => string, keepStructure: boolean, key?: string): unknown {
   if (typeof value === 'string') {
     return key !== undefined && STRUCTURAL_STRINGS[key]?.has(value) ? value : fn(value)
   }
   // A number under a content key (an age, a phone stored as a number, a coordinate) is content: it becomes 0.
-  if (typeof value === 'number') return key !== undefined && STRUCTURAL_NUMBER_KEYS.has(key) ? value : 0
+  if (typeof value === 'number') return keepStructure && key !== undefined && STRUCTURAL_NUMBER_KEYS.has(key) ? value : 0
   if (value === null || typeof value === 'boolean') return value
-  if (Array.isArray(value)) return value.map((v) => deep(v, fn, key))
+  if (Array.isArray(value)) return value.map((v) => deep(v, fn, keepStructure, key))
   if (isPlainObject(value)) {
     const out: Record<string, unknown> = {}
     for (const k of Object.keys(value)) {
       if (UNSAFE_KEYS.has(k)) continue
-      out[k] = deep(value[k], fn, k)
+      out[k] = deep(value[k], fn, keepStructure, k)
     }
     return out
   }
-  // A date or id inside text is no content. Any other object type is not understood, so it goes.
-  return isScalarBson(value) ? value : null
+  // An id inside Json is a link, not content. A date or a number type of the database is content. Any other object
+  // type is not understood, so it goes.
+  if (value instanceof Date) return new Date(0)
+  const tag = bsonTag(value)
+  if (tag !== undefined && ID_BSON.has(tag)) return value
+  if (tag !== undefined && NUMBER_BSON.has(tag)) return 0
+  return null
 }
 
 function mapMany<T>(value: unknown, fn: (v: T) => unknown): unknown {
@@ -172,7 +179,7 @@ function coarseByType(node: LeafNode, value: unknown, ctx: DocContext): unknown 
 function textRule(node: LeafNode, value: unknown, ctx: DocContext): unknown {
   const fn = node.unique ? (s: string) => fakeUniqueText(ctx.key, s) : scrubText
   if (typeof value === 'string') return fn(value)
-  if (Array.isArray(value) || isPlainObject(value)) return deep(value, fn)
+  if (Array.isArray(value) || isPlainObject(value)) return deep(value, fn, node.fieldType === 'richText')
   throw new TypeError('text: expected text')
 }
 

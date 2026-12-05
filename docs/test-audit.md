@@ -2,6 +2,12 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-04, round 5: after the engine's third review
+
+- Promises covered by tests: a custom id that is not a number is refused by the walker; a number id is not judged; in free-text and `json-structure` Json every number is 0, and only rich text keeps structure numbers; Decimal128, Long, Int32 and Date inside Json become 0 and the epoch while ids stay; the run stops when a document is added during it.
+- Gaps added: the tests above, in `test/walk.test.ts`, `test/engine-doc.test.ts` and `test/engine.db.test.ts`.
+- Gaps skipped: a document removed mid-run alone (the count check covers it by the same code path); a heavy concurrent writer (the copy is meant to be quiet, and the README says so).
+
 ## 2026-12-04, round 4: after the walker and engine
 
 - Promises covered by tests: an untyped, unknown-tag, container-tag, strict-text and number-like field is reported at its path, through groups, arrays, blocks, tabs, rows and localized fields; a stale declared path, a person link missing from `subject` and a bad `subject` entry stop the run before anything changes; each data type's rule and an override; a secret is dropped everywhere, flagged records and version snapshots included; an unknown stored key, an unknown block type and a value of the wrong shape are dropped and counted; a flagged record is kept real only when the flag is exactly true, the latest change says flagged and it is eligible, and each failure scrubs it with its reason; the flag read runs once, first, with only the database handle; a record keeps real values only when it links at least one person and all are kept, and a record that links nobody or names someone only in text is scrubbed; mixed records are scrubbed with links intact; a version snapshot of a kept record is scrubbed; globals, Payload's own collections, views, host-dropped collections, collections with no rule and orphan version collections follow their stated rules; no marker survives a sweep of the database; the report holds no value or id; the ceiling stops the run before the read; a host function that throws leaves the database as it was.

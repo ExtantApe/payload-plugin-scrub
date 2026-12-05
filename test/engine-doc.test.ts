@@ -1,3 +1,4 @@
+import { Decimal128, Int32, Long, ObjectId } from 'mongodb'
 import { describe, expect, it } from 'vitest'
 import {
   type ConfigField,
@@ -337,12 +338,36 @@ describe('scrubbing one document', () => {
     expect(out.phone).toBe(0)
     expect(out.lat).toBe(0)
     expect(JSON.stringify(out)).not.toMatch(/alicesmith2017|carol99|kid_42/)
-    expect(out).toMatchObject({ mode: 'normal', version: 1, listType: 'bullet' })
+    expect(out).toMatchObject({ mode: 'normal', version: 0, listType: 'bullet' })
   })
 
-  it('scrubs a top-level text id like any other field', () => {
-    const t = miniPlan([{ name: 'id', type: 'text' }])
-    const out = scrubDocument(t.level, { _id: 'x', id: 'alice.smith@school.test' }, ctxOf())
-    expect(JSON.stringify(out)).not.toMatch(/alice\.smith/)
+  it('turns every number in free-text Json into 0, and keeps the structure numbers only in rich text', () => {
+    const free = miniPlan([{ name: 'cfg', type: 'json', custom: scrubTag('free-text') }])
+    const out = scrubDocument(free.level, { _id: 1, cfg: { field: 'phone', value: 6025550142, start: 2017, version: 1, list: [{ indent: 3 }] } }, ctxOf()).cfg as Record<string, unknown>
+    expect(JSON.stringify(out)).not.toMatch(/6025550142|2017/)
+    expect(out).toMatchObject({ value: 0, start: 0, version: 0, list: [{ indent: 0 }] })
+    const structure = miniPlan([{ name: 'cfg', type: 'json', custom: scrubTag('json-structure') }])
+    const s2 = scrubDocument(structure.level, { _id: 1, cfg: { value: 6025550142, start: 2017, version: 1 } }, ctxOf()).cfg
+    expect(s2).toEqual({ value: 0, start: 0, version: 0 })
+    const rich = miniPlan([{ name: 'body', type: 'richText' }])
+    const r = scrubDocument(rich.level, { _id: 1, body: { root: { type: 'root', version: 1, children: [{ type: 'list', start: 1, indent: 2, age: 41 }] } } }, ctxOf()).body as { root: { version: number; children: Array<Record<string, number>> } }
+    expect(r.root.version).toBe(1)
+    expect(r.root.children[0]).toMatchObject({ start: 1, indent: 2, age: 0 })
+  })
+
+  it('turns number and date types of the database inside Json into 0 and the epoch, and keeps ids', () => {
+    const oid = new ObjectId()
+    const t = miniPlan([{ name: 'cfg', type: 'json', custom: scrubTag('free-text') }])
+    const out = scrubDocument(
+      t.level,
+      { _id: 1, cfg: { a: Decimal128.fromString('6025550142'), b: Long.fromNumber(6025550142), c: new Date('2017-03-04T00:00:00Z'), d: oid, e: new Int32(5) } },
+      ctxOf(),
+    ).cfg as Record<string, unknown>
+    expect(out.a).toBe(0)
+    expect(out.b).toBe(0)
+    expect(out.e).toBe(0)
+    expect(out.c).toEqual(new Date(0))
+    expect((out.d as ObjectId).equals(oid)).toBe(true)
+    expect(JSON.stringify(out)).not.toMatch(/6025550142|2017/)
   })
 })

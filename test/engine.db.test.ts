@@ -425,6 +425,34 @@ describe.skipIf(!docker)('scrubbing a restored database in place', () => {
     expect(report.collections.people).toMatchObject({ read: 9, written: 9 })
   })
 
+  it('stops when a document is added while the run is working', async () => {
+    const db = freshDb()
+    await db.collection('people').insertMany([person(id(), 'LEAK-l1'), person(id(), 'LEAK-l2')])
+    let added = false
+    const wrapped = new Proxy(db, {
+      get(target, prop) {
+        if (prop !== 'collection') return Reflect.get(target, prop).bind?.(target) ?? Reflect.get(target, prop)
+        return (name: string) => {
+          const col = target.collection(name)
+          return new Proxy(col, {
+            get(c, p) {
+              const v = Reflect.get(c, p)
+              if (p !== 'bulkWrite' || name !== 'people') return typeof v === 'function' ? v.bind(c) : v
+              return async (...args: unknown[]) => {
+                if (!added) {
+                  added = true
+                  await c.insertOne(person(id(), 'LEAK-late'))
+                }
+                return (v as (...a: unknown[]) => unknown).apply(c, args)
+              }
+            },
+          })
+        }
+      },
+    }) as Db
+    await expect(scrubDatabase({ ...options(wrapped), batchSize: 1, flag: undefined })).rejects.toThrow(/changed during the run/)
+  })
+
   it('leaves system collections alone', async () => {
     const db = freshDb()
     await db.collection('people').insertOne(person(id(), 'LEAK-s'))
