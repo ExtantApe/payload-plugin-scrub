@@ -58,6 +58,9 @@ export type ScrubDatabaseOptions = PlanOptions & {
   postalCodeLength?: number
   /** Documents per batch. Default 500. */
   batchSize?: number
+  // Called once for every record that keeps its real values, with the collection name and the stored `_id`.
+  // The copy pipeline uses it to leave those records out of its leak sweep. Never write the ids to a report.
+  onRecordKeptReal?: (collection: string, id: unknown) => void
 }
 
 export class ScrubEngineError extends Error {
@@ -140,7 +143,7 @@ async function rewrite(
   const col = db.collection(name)
   // The ids are read once, up front, and the documents are fetched by `$in` in batches. Paging with `_id: {$gt}`
   // compares ids of one type only, so a collection that mixes number, string and ObjectId ids would stop after
-  // the first type and leave the rest unscrubbed (Simon's review of PR 5). A document that is rewritten is not
+  // the first type and leave the rest unscrubbed (the review of PR 5). A document that is rewritten is not
   // read again, because the list of ids is fixed. A batch that comes back short fails the run, and so does a count that
   // differs at the end, which catches a document added late.
   let dropped = 0
@@ -344,7 +347,10 @@ export async function scrubDatabase(options: ScrubDatabaseOptions): Promise<Scru
         }
         const out = scrubDocument(own.level, doc, { ...ctx, mode })
         if (isFlag && Object.hasOwn(out, flagState.name)) out[flagState.name] = mode === 'real'
-        if (category === 'real') r.recordsReal++
+        if (category === 'real') {
+          r.recordsReal++
+          options.onRecordKeptReal?.(name, doc._id)
+        }
         else if (category === 'mixed') r.recordsMixed++
         else r.recordsScrubbed++
         return out
