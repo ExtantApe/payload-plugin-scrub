@@ -28,7 +28,7 @@ export const STREET_WORDS = [
 
 export const STREET_SUFFIXES = ['Street', 'Avenue', 'Road', 'Lane', 'Drive', 'Court', 'Way', 'Place'] as const
 
-/** Made-up town names, for the `made-up` city setting. None of them is the name of a US city. */
+/** Made-up town names, for the `made-up` city setting. Checked only against the real-city list below, not against a full place list, so one may match a small real place. */
 export const MADE_UP_CITIES = [
   'Fernmoor', 'Larkhaven', 'Thistlewick', 'Ambergate', 'Greenhollow', 'Highmoor', 'Pinecrest Hollow', 'Stonebridge Falls',
   'Quillfield', 'Wrenmouth', 'Ashford Green', 'Copperwood', 'Marrowdale', 'Elderbrook', 'Foxglen Heights', 'Tansyville',
