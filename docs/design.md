@@ -312,7 +312,7 @@ The plugin stays 0.x until it has seen real use. Releases follow the standard Pa
 
 ## Open questions
 
-Ruled on 2026-12-03 and folded in above: real email for flagged accounts, free text in kept-real records, birth dates as month and year with a made-up day ("Keep month and year"), maintenance mode required for the swap, and warn only for mail. Head of Tools answered the six questions below at the second review. Nothing is open with the owner.
+Ruled on 2026-12-03 and folded in above: real email for flagged accounts, free text in kept-real records, birth dates as month and year with a made-up day ("Keep month and year"), maintenance mode required for the swap, and warn only for mail. The six questions below were answered at the second design review. Nothing is open with the owner.
 
 1. Postal code: keep 3 characters. No country-only mode until a host asks.
 2. `contact-text`: skipped. Matching by what a value looks like fails open, and `free-text` replacement already covers these fields. A type for fields that must keep a validated shape can come later.
