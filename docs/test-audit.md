@@ -2,6 +2,12 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-04, round 7: after the fourth review
+
+- Promises covered by tests: a rich text number survives only on the node type that owns its key and inside Lexical's range (a list item `value` of a phone number, a made-up node type, an untyped node, an out-of-range `format` and a key on the wrong node type all become 0, and the real structure numbers of root, paragraph, text, list, list item and table cells stay); an `_id` that is binary, an object or a date stops the run like a text one; a bad `_id` in a later collection means no earlier collection is written.
+- Gaps added: the three tests above, in `test/engine-doc.test.ts` and `test/engine.db.test.ts`. 180 tests in all.
+- Gaps skipped: every Lexical node type from plugins other than Payload's default set (they fall to 0, which is the closed answer); an insert into a finished collection mid-run (documented in the README).
+
 ## 2026-12-04, round 6: after the third security review
 
 - Promises covered by tests: no number survives inside a rich text block's `fields`, whatever the key, while Lexical's own node structure numbers (`version`, list `start`, listitem `value`) stay; a stored text `_id` stops the run before that collection is changed.

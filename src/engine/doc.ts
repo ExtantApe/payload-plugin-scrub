@@ -63,8 +63,45 @@ const STRUCTURAL_STRINGS: Record<string, ReadonlySet<string>> = {
   tag: new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol']),
   listType: new Set(['bullet', 'number', 'check']),
 }
-// Numbers under these keys are structure (Lexical's version, indent, format bits). Any other number is content.
-const STRUCTURAL_NUMBER_KEYS = new Set(['version', 'format', 'indent', 'detail', 'textFormat', 'start', 'value', 'colSpan', 'rowSpan', 'headerState'])
+// Structure numbers, by Lexical node type: the keys each node type owns, with the whole numbers it can hold. A number
+// is kept only on a node of a known type, under a key that type owns, inside its range. Every other number is content
+// and becomes 0, so a phone number under `value` or `format` does not survive, and neither does a number on a node of
+// a type the host made up.
+type Range = readonly [number, number]
+const VERSION: Range = [0, 20]
+const FORMAT_BITS: Range = [0, 1023]
+const INDENT: Range = [0, 64]
+const ELEMENT: Record<string, Range> = { version: VERSION, indent: INDENT }
+const TEXTLIKE: Record<string, Range> = { version: VERSION }
+const NODE_NUMBERS: Record<string, Record<string, Range>> = {
+  root: { ...ELEMENT, format: FORMAT_BITS },
+  paragraph: { ...ELEMENT, format: FORMAT_BITS, textFormat: FORMAT_BITS },
+  heading: { ...ELEMENT, format: FORMAT_BITS },
+  quote: { ...ELEMENT, format: FORMAT_BITS },
+  list: { ...ELEMENT, format: FORMAT_BITS, start: [0, 9999] },
+  listitem: { ...ELEMENT, format: FORMAT_BITS, value: [0, 9999] },
+  link: { ...ELEMENT, format: FORMAT_BITS },
+  autolink: { ...ELEMENT, format: FORMAT_BITS },
+  table: { ...ELEMENT, format: FORMAT_BITS },
+  tablerow: { ...ELEMENT, format: FORMAT_BITS },
+  tablecell: { ...ELEMENT, format: FORMAT_BITS, colSpan: [1, 100], rowSpan: [1, 100], headerState: [0, 7] },
+  text: { ...TEXTLIKE, format: FORMAT_BITS, detail: [0, 15] },
+  linebreak: TEXTLIKE,
+  tab: { ...TEXTLIKE, format: FORMAT_BITS, detail: [0, 15] },
+  horizontalrule: TEXTLIKE,
+  upload: TEXTLIKE,
+  relationship: TEXTLIKE,
+  block: TEXTLIKE,
+  inlineBlock: TEXTLIKE,
+}
+function structureNumbersOf(node: Record<string, unknown>): Record<string, Range> | undefined {
+  const type = node.type
+  return typeof type === 'string' && Object.hasOwn(NODE_NUMBERS, type) ? NODE_NUMBERS[type] : undefined
+}
+function keepNumber(n: number, owned: Record<string, Range> | undefined, key: string | undefined): boolean {
+  const range = key !== undefined && owned !== undefined && Object.hasOwn(owned, key) ? owned[key] : undefined
+  return range !== undefined && Number.isInteger(n) && n >= range[0] && n <= range[1]
+}
 const ID_BSON = new Set(['ObjectId', 'ObjectID'])
 const NUMBER_BSON = new Set(['Decimal128', 'Int32', 'Double', 'Long', 'Timestamp'])
 
@@ -86,20 +123,21 @@ function scalarish(value: unknown): boolean {
 // Every string inside a value goes through `fn`, except short structural strings under structural keys. Numbers become
 // 0, except that rich text (`keepStructure`) keeps the structure numbers Lexical writes. Number and date types of the
 // database become 0 and the epoch: inside free Json they are content too.
-function deep(value: unknown, fn: (s: string) => string, keepStructure: boolean, key?: string): unknown {
+function deep(value: unknown, fn: (s: string) => string, keepStructure: boolean, key?: string, owned?: Record<string, Range>): unknown {
   if (typeof value === 'string') {
     return key !== undefined && STRUCTURAL_STRINGS[key]?.has(value) ? value : fn(value)
   }
   // A number under a content key (an age, a phone stored as a number, a coordinate) is content: it becomes 0.
-  if (typeof value === 'number') return keepStructure && key !== undefined && STRUCTURAL_NUMBER_KEYS.has(key) ? value : 0
+  if (typeof value === 'number') return keepStructure && keepNumber(value, owned, key) ? value : 0
   if (value === null || typeof value === 'boolean') return value
   if (Array.isArray(value)) return value.map((v) => deep(v, fn, keepStructure, key))
   if (isPlainObject(value)) {
     const out: Record<string, unknown> = {}
+    const mine = keepStructure ? structureNumbersOf(value) : undefined
     for (const k of Object.keys(value)) {
       if (UNSAFE_KEYS.has(k)) continue
       // `fields` holds a block's own fields, named by the host. They are content, so no structure key keeps a number there.
-      out[k] = deep(value[k], fn, keepStructure && k !== 'fields', k)
+      out[k] = deep(value[k], fn, keepStructure && k !== 'fields', k, mine)
     }
     return out
   }

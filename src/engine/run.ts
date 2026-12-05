@@ -118,6 +118,18 @@ async function readFlags(db: Db, flag: EngineFlagOptions, report: ScrubReport): 
   return state
 }
 
+// An `_id` is kept as the key and in every link, so it must hold no personal data. Payload's own ids are ObjectIds, and a
+// number id is left alone. A text id can hold a name or an email. Any other type (binary, object, date) is not understood,
+// so it is refused too.
+function assertSafeIds(name: string, ids: unknown[]): void {
+  const bad = ids.find((v) => !(typeof v === 'number' || (typeof v === 'object' && v !== null && ID_TAGS.has((v as { _bsontype?: unknown })._bsontype as string))))
+  if (bad !== undefined) {
+    const kind = typeof bad === 'string' ? 'text' : 'unsupported'
+    throw new ScrubEngineError(`${name}: a document has a ${kind} _id, which the engine cannot scrub. Throw this database away.`)
+  }
+}
+const ID_TAGS = new Set(['ObjectId', 'ObjectID'])
+
 async function rewrite(
   db: Db,
   name: string,
@@ -133,12 +145,7 @@ async function rewrite(
   // differs at the end, which catches a document added late.
   let dropped = 0
   const ids = (await col.find({}, { projection: { _id: 1 } }).toArray()).map((d) => d._id)
-  // A string `_id` is a custom id, which can hold personal data, and it is kept as the key and in every link. The
-  // config cannot declare it any more (the walker refuses a custom id), so a stored one means the config and the data
-  // disagree: stop.
-  if (ids.some((v) => typeof v === 'string')) {
-    throw new ScrubEngineError(`${name}: a document has a text _id, which the engine cannot scrub. Throw this database away.`)
-  }
+  assertSafeIds(name, ids)
   for (let from = 0; from < ids.length; from += batchSize) {
     const want = ids.slice(from, from + batchSize)
     const docs = await col.find({ _id: { $in: want } }).toArray()
@@ -251,6 +258,14 @@ export async function scrubDatabase(options: ScrubDatabaseOptions): Promise<Scru
 
   const infos = await options.db.listCollections({}, { nameOnly: false }).toArray()
   const names = infos.filter((i) => !i.name.startsWith('system.')).map((i) => ({ name: i.name, type: i.type }))
+
+  // Every collection that will be rewritten has its ids checked before anything is written or dropped, so a bad id in a
+  // later collection leaves the database as it was.
+  for (const { name, type } of names) {
+    if (type === 'view' || hostDropped.has(name)) continue
+    if (Object.hasOwn(PAYLOAD_OWN_COLLECTIONS, name) && PAYLOAD_OWN_COLLECTIONS[name as keyof typeof PAYLOAD_OWN_COLLECTIONS] === 'drop') continue
+    assertSafeIds(name, (await options.db.collection(name).find({}, { projection: { _id: 1 } }).toArray()).map((d) => d._id))
+  }
 
   for (const { name, type } of names) {
     const dropWhole = async (reason: string, kind: CollectionReport['kind']): Promise<void> => {

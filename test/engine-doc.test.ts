@@ -366,6 +366,46 @@ describe('scrubbing one document', () => {
     expect((out.root.children[1]!.children as Array<Record<string, number>>)[0]).toMatchObject({ value: 2 })
   })
 
+  it('keeps a number only on the Lexical node type that owns the key, and inside its range', () => {
+    const rich = miniPlan([{ name: 'body', type: 'richText' }])
+    const run = (children: unknown[]) =>
+      JSON.stringify(scrubDocument(rich.level, { _id: 1, body: { root: { type: 'root', version: 1, children } } }, ctxOf()).body)
+    // A list item holds a small list position, so a phone-like value is content.
+    expect(run([{ type: 'list', start: 1, children: [{ type: 'listitem', value: 6025550142 }] }])).not.toMatch(/6025550142/)
+    // A node type the host made up owns no number.
+    expect(run([{ type: 'custom-phone', value: 6025550142, start: 2017 }])).not.toMatch(/6025550142|2017/)
+    // A node with no type owns no number.
+    expect(run([{ data: { value: 6025550142 } }, { type: 'paragraph', children: [], data: { value: 6025550142 } }])).not.toMatch(/6025550142/)
+    // A format number outside the bit range is content.
+    expect(run([{ type: 'paragraph', format: 4805551234, children: [] }])).not.toMatch(/4805551234/)
+    // A key another node type owns is not kept: `value` belongs to a list item, not a paragraph; `start` to a list.
+    const wrongOwner = scrubDocument(rich.level, { _id: 1, body: { root: { type: 'root', version: 1, children: [{ type: 'paragraph', value: 2, start: 3, children: [] }] } } }, ctxOf()).body as { root: { children: Array<Record<string, number>> } }
+    expect(wrongOwner.root.children[0]).toMatchObject({ value: 0, start: 0 })
+  })
+
+  it('keeps the structure numbers Lexical writes', () => {
+    const rich = miniPlan([{ name: 'body', type: 'richText' }])
+    const body = {
+      root: {
+        type: 'root', version: 1, indent: 0, format: '',
+        children: [
+          { type: 'paragraph', version: 1, indent: 2, format: 'center', textFormat: 3, children: [{ type: 'text', version: 1, format: 3, detail: 0, mode: 'normal', style: '', text: 'hi' }] },
+          { type: 'list', version: 1, listType: 'number', start: 4, tag: 'ol', children: [{ type: 'listitem', version: 1, value: 9, children: [] }] },
+          { type: 'table', version: 1, children: [{ type: 'tablerow', version: 1, children: [{ type: 'tablecell', version: 1, colSpan: 2, rowSpan: 1, headerState: 1, children: [] }] }] },
+        ],
+      },
+    }
+    const out = scrubDocument(rich.level, { _id: 1, body }, ctxOf()).body as { root: { version: number; children: Array<Record<string, unknown>> } }
+    const [para, list, table] = out.root.children as Array<Record<string, unknown> & { children: Array<Record<string, unknown>> }>
+    expect(out.root.version).toBe(1)
+    expect(para).toMatchObject({ version: 1, indent: 2, textFormat: 3 })
+    expect(para!.children[0]).toMatchObject({ version: 1, format: 3, detail: 0 })
+    expect(list).toMatchObject({ start: 4, version: 1 })
+    expect(list!.children[0]).toMatchObject({ value: 9, version: 1 })
+    const cell = (table!.children[0]!.children as Array<Record<string, unknown>>)[0]
+    expect(cell).toMatchObject({ colSpan: 2, rowSpan: 1, headerState: 1 })
+  })
+
   it('turns number and date types of the database inside Json into 0 and the epoch, and keeps ids', () => {
     const oid = new ObjectId()
     const t = miniPlan([{ name: 'cfg', type: 'json', custom: scrubTag('free-text') }])

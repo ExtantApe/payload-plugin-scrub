@@ -1,4 +1,4 @@
-import { ObjectId, type Db } from 'mongodb'
+import { Binary, ObjectId, type Db } from 'mongodb'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   type ScrubConfigInput,
@@ -457,6 +457,24 @@ describe.skipIf(!docker)('scrubbing a restored database in place', () => {
     const db = freshDb()
     await db.collection('people').insertMany([person(id(), 'LEAK-t1'), person('dave@school.test' as unknown as ObjectId, 'LEAK-t2')])
     await expect(scrubDatabase({ ...options(db), flag: undefined })).rejects.toThrow(/text _id/)
+  })
+
+  it('stops on a binary or object _id', async () => {
+    for (const bad of [new Binary(Buffer.from('0123456789abcdef'), 4), { who: 'LEAK-o' }, new Date(0)]) {
+      const db = freshDb()
+      await db.collection('people').insertMany([person(id(), 'LEAK-b1'), person(bad as unknown as ObjectId, 'LEAK-b2')])
+      await expect(scrubDatabase({ ...options(db), flag: undefined })).rejects.toThrow(/unsupported _id/)
+    }
+  })
+
+  it('writes nothing when a later collection has a text _id', async () => {
+    const db = freshDb()
+    await db.collection('people').insertMany([person(id(), 'LEAK-w1'), person(id(), 'LEAK-w2')])
+    await db.collection('zzz-late').insertOne({ _id: 'dave@school.test' as unknown as ObjectId, name: 'LEAK-w3' })
+    const before = await db.collection('people').find({}).toArray()
+    await expect(scrubDatabase({ ...options(db), flag: undefined })).rejects.toThrow(/text _id/)
+    expect(await db.collection('people').find({}).toArray()).toEqual(before)
+    expect(await db.collection('zzz-late').countDocuments({})).toBe(1)
   })
 
   it('leaves system collections alone', async () => {
