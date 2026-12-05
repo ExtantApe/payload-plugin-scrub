@@ -80,6 +80,15 @@ export function fakeStreetAddress(
   }
 }
 
+// Only the street line of an address, for a host that keeps the city, state, postal code and country as stored.
+// The same value gives the same line as `street-address` does.
+export function fakeStreetLine(key: RunKey, value: string): string {
+  if (str('street-line', value).trim() === '') return ''
+  const h = keyedHash(key, 'street-address', value)
+  const number = 1 + (h.readUInt16BE(0) % 998)
+  return `${number} ${pick(h, 1, STREET_WORDS)} ${pick(h, 2, STREET_SUFFIXES)}`
+}
+
 export function fakePersonalUrl(key: RunKey, value: string): string {
   if (str('url-personal', value).trim() === '') return ''
   return `https://example.invalid/${keyedHash(key, 'url-personal', value).toString('hex').slice(0, 24)}`
