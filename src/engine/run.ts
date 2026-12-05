@@ -133,6 +133,12 @@ async function rewrite(
   // differs at the end, which catches a document added late.
   let dropped = 0
   const ids = (await col.find({}, { projection: { _id: 1 } }).toArray()).map((d) => d._id)
+  // A string `_id` is a custom id, which can hold personal data, and it is kept as the key and in every link. The
+  // config cannot declare it any more (the walker refuses a custom id), so a stored one means the config and the data
+  // disagree: stop.
+  if (ids.some((v) => typeof v === 'string')) {
+    throw new ScrubEngineError(`${name}: a document has a text _id, which the engine cannot scrub. Throw this database away.`)
+  }
   for (let from = 0; from < ids.length; from += batchSize) {
     const want = ids.slice(from, from + batchSize)
     const docs = await col.find({ _id: { $in: want } }).toArray()

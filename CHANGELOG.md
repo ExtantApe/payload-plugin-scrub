@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Review fixes for the engine (fourth pass).** Rich text keeps structure numbers only on Lexical's own nodes; every number inside a block's `fields` becomes 0. A text `_id` in a collection stops the run. The README now says the end count covers only the collection being scrubbed, and notes that rich text links and blocks lose `relationTo`, `blockType` and block `id` in the copy. Tested: block fields named `value`, `start` and `indent`, a text `_id`. Not tested: an insert into a finished collection.
+
 - **Review fixes for the engine (third pass).**
   - **Custom ids.** A top-level `id` field that is not a number stops the run (`custom-text-id` in the walker result). Payload stores a custom id in `_id`, which the engine does not scrub, and every link repeats it, so it cannot be scrubbed in place. A number `id` is still left alone. The README says so.
   - **Numbers in Json.** The structure-number allow-list now applies to rich text only. In free text and `json-structure` every number becomes 0, so `{ field: 'phone', value: 6025550142 }` and `{ start: 2017 }` no longer keep the number. Decimal128, Long, Int32, Double and Timestamp values inside Json become 0, and a Date becomes the epoch date. Ids inside Json stay.

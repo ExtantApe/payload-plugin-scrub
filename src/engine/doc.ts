@@ -98,7 +98,8 @@ function deep(value: unknown, fn: (s: string) => string, keepStructure: boolean,
     const out: Record<string, unknown> = {}
     for (const k of Object.keys(value)) {
       if (UNSAFE_KEYS.has(k)) continue
-      out[k] = deep(value[k], fn, keepStructure, k)
+      // `fields` holds a block's own fields, named by the host. They are content, so no structure key keeps a number there.
+      out[k] = deep(value[k], fn, keepStructure && k !== 'fields', k)
     }
     return out
   }

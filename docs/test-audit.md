@@ -2,6 +2,12 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-04, round 6: after the third security review
+
+- Promises covered by tests: no number survives inside a rich text block's `fields`, whatever the key, while Lexical's own node structure numbers (`version`, list `start`, listitem `value`) stay; a stored text `_id` stops the run before that collection is changed.
+- Gaps added: both tests above, in `test/engine-doc.test.ts` and `test/engine.db.test.ts`; the mixed-id test now uses numbers and ObjectIds, since text ids are refused.
+- Gaps skipped: an insert into a finished collection mid-run (documented in the README as not caught); rich text links and blocks keeping `relationTo` and `blockType` (a known limit, noted in the README and the PR).
+
 ## 2026-12-04, round 5: after the engine's third review
 
 - Promises covered by tests: a custom id that is not a number is refused by the walker; a number id is not judged; in free-text and `json-structure` Json every number is 0, and only rich text keeps structure numbers; Decimal128, Long, Int32 and Date inside Json become 0 and the epoch while ids stay; the run stops when a document is added during it.

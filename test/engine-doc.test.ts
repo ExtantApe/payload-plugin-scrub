@@ -355,6 +355,17 @@ describe('scrubbing one document', () => {
     expect(r.root.children[0]).toMatchObject({ start: 1, indent: 2, age: 0 })
   })
 
+  it('turns numbers in a rich text block fields into 0 even under structure keys', () => {
+    const rich = miniPlan([{ name: 'body', type: 'richText' }])
+    const body = { root: { type: 'root', version: 1, children: [{ type: 'block', version: 2, format: '', fields: { id: 'b1', blockType: 'form', value: 6025550142, start: 2017, indent: 4, phone: 6025550142 } }, { type: 'list', start: 3, children: [{ type: 'listitem', value: 2 }] }] } }
+    const out = scrubDocument(rich.level, { _id: 1, body }, ctxOf()).body as { root: { version: number; children: Array<Record<string, unknown>> } }
+    expect(JSON.stringify(out)).not.toMatch(/6025550142|2017/)
+    expect(out.root.children[0]!.fields).toMatchObject({ value: 0, start: 0, indent: 0, phone: 0 })
+    expect(out.root.children[0]).toMatchObject({ version: 2 })
+    expect(out.root.children[1]).toMatchObject({ start: 3 })
+    expect((out.root.children[1]!.children as Array<Record<string, number>>)[0]).toMatchObject({ value: 2 })
+  })
+
   it('turns number and date types of the database inside Json into 0 and the epoch, and keeps ids', () => {
     const oid = new ObjectId()
     const t = miniPlan([{ name: 'cfg', type: 'json', custom: scrubTag('free-text') }])

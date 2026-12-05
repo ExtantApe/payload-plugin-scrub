@@ -415,7 +415,7 @@ describe.skipIf(!docker)('scrubbing a restored database in place', () => {
 
   it('scrubs every document when ids are of mixed types, across batches', async () => {
     const db = freshDb()
-    const mixed = [id(), 'a-string-id', 7, id(), 'b-string-id', 3, id(), 'c-string-id', 11]
+    const mixed = [id(), 5, 7, id(), 9, 3, id(), 4, 11]
     const rows = mixed.map((_id, i) => person(_id as unknown as ObjectId, `LEAK-m${i}`))
     await db.collection('people').insertMany(rows)
     const report = await scrubDatabase({ ...options(db), batchSize: 2, flag: undefined })
@@ -451,6 +451,12 @@ describe.skipIf(!docker)('scrubbing a restored database in place', () => {
       },
     }) as Db
     await expect(scrubDatabase({ ...options(wrapped), batchSize: 1, flag: undefined })).rejects.toThrow(/changed during the run/)
+  })
+
+  it('stops on a text _id the config does not declare', async () => {
+    const db = freshDb()
+    await db.collection('people').insertMany([person(id(), 'LEAK-t1'), person('dave@school.test' as unknown as ObjectId, 'LEAK-t2')])
+    await expect(scrubDatabase({ ...options(db), flag: undefined })).rejects.toThrow(/text _id/)
   })
 
   it('leaves system collections alone', async () => {
