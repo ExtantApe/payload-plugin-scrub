@@ -39,8 +39,8 @@ export type Child = {
   exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>
 }
 
-export function startChild(script: string, paramsFile: string): Child {
-  const child = spawn(process.execPath, [script, paramsFile], { stdio: ['ignore', 'pipe', 'ignore'] })
+export function startChild(script: string, paramsFile: string, env?: NodeJS.ProcessEnv): Child {
+  const child = spawn(process.execPath, [script, paramsFile], { stdio: ['ignore', 'pipe', 'ignore'], env: env ?? process.env })
   let out = ''
   const waiters: Array<{ line: string; ok: () => void }> = []
   child.stdout?.on('data', (d: Buffer) => {

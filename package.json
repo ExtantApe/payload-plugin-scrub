@@ -1,7 +1,6 @@
 {
   "name": "@extantape/payload-plugin-scrub",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "Scrub for Payload: copy production into test with personal data replaced by consistent fake values, flagged test accounts kept as they are, and a copy that stops on any field the map doesn't cover.",
   "keywords": [
     "payload",

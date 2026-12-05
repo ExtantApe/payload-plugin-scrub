@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { mkdirSync, rmSync } from 'node:fs'
+import { basename, isAbsolute, join } from 'node:path'
+import { mkdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { MongoClient, type Db } from 'mongodb'
 import { checkCounts, checkCoverage, checkFlags, checkSecrets, checkSpace } from '../checks/checks.js'
@@ -19,7 +19,7 @@ import { mergeCarryOver, setAside } from './carryover.js'
 import type { ScrubCopyConfig } from './config.js'
 import { CopyFailedError, CopyRefusedError, SwapRollbackError, describeError } from './errors.js'
 import { assertSentinelAbsentFromSource, assertSentinelOnTarget, assertTempServerLoopback, checkArchive, checkTargetNames, removeSystemCollections } from './guard.js'
-import { Journal, Manifest, type ManifestData } from './state.js'
+import { Journal, Manifest, type ManifestData, StageLedger } from './state.js'
 import { type SwapHooks, describeStates, dropPrevCollections, findPrev, performSwap, rollbackSwap } from './swap.js'
 import { dumpDatabase, killRunningTools, restoreArchive, runCommand } from './tools.js'
 
@@ -67,6 +67,15 @@ function validate(config: ScrubCopyConfig): { stagePrefix: string; prevPrefix: s
   return { stagePrefix, prevPrefix }
 }
 
+// The real path of something that exists, or undefined when it does not.
+function realPathOrUndefined(path: string): string | undefined {
+  try {
+    return realpathSync(path)
+  } catch {
+    return undefined
+  }
+}
+
 type CleanupContext = {
   tempClient: MongoClient
   targetDb: Db
@@ -94,16 +103,22 @@ async function cleanupByManifest(
   for (const entry of [...manifest.entries].reverse()) {
     try {
       if (entry.kind === 'path') {
-        if (
-          typeof entry.path !== 'string' ||
-          !isAbsolute(entry.path) ||
-          !basename(entry.path).startsWith(SCRATCH_PREFIX) ||
-          resolve(dirname(entry.path)) !== resolve(ctx.scratchRoot)
-        ) {
+        // The real path decides, with every link and `..` resolved. It must be a folder with the scratch prefix, directly
+        // inside the real scratch folder, and the last part of the recorded path must not be a link.
+        // The tool never writes a `..` into a path, and the system and Node can disagree on where one leads after a link.
+        const plain = typeof entry.path === 'string' && isAbsolute(entry.path) && !entry.path.split(/[\\/]/).includes('..')
+        const real = plain ? realPathOrUndefined(entry.path) : undefined
+        if (typeof entry.path !== 'string' || !plain || !basename(entry.path).startsWith(SCRATCH_PREFIX)) {
           ignore('scratch path')
           continue
         }
-        rmSync(entry.path, { recursive: true, force: true })
+        if (real === undefined) continue
+        const root = realPathOrUndefined(ctx.scratchRoot)
+        if (root === undefined || real !== join(root, basename(entry.path))) {
+          ignore('scratch path')
+          continue
+        }
+        rmSync(real, { recursive: true, force: true })
         removed++
       } else if (entry.kind === 'temp-database') {
         if (typeof entry.db !== 'string' || !ctx.tempDbNames.includes(entry.db) || entry.db === ctx.targetDb.databaseName) {
@@ -171,16 +186,30 @@ export async function runCopy(config: ScrubCopyConfig, options: RunOptions = {})
         scratchRoot: config.scratchDir ?? tmpdir(),
       })
       report.cleanup = cleaned
-      if (cleaned.kept.length === 0) Manifest.remove(config.stateDir)
+      if (cleaned.kept.length === 0) {
+        Manifest.remove(config.stateDir)
+        // The ledger stays while any stage collection is left on the target.
+        const left = (await targetClient.db(config.target.db).listCollections({}, { nameOnly: true }).toArray()).some((c) => c.name.startsWith(stagePrefixUsed))
+        if (!left && !protect) StageLedger.clear(config.stateDir)
+      }
     })()
     return cleanupPromise
   }
 
   // SIGINT and SIGTERM: stop the tools that are running, remove the temp database and the scratch files by manifest,
   // write the report, and exit with a non-zero code. A swap that was under way is left for the next run to roll back.
+  // A signal that arrives once the swap has started is only recorded. The swap finishes the collection it is on and
+  // then rolls back through the journal, and the run exits afterwards. Nothing here touches the stage collections then.
   let stopping = false
+  let swapping = false
+  let pendingSignal: 'SIGINT' | 'SIGTERM' | undefined
+  const exitCode = (signal: 'SIGINT' | 'SIGTERM'): number => (signal === 'SIGINT' ? 130 : 143)
   const onSignal = (signal: 'SIGINT' | 'SIGTERM'): void => {
     if (stopping) return
+    if (swapping) {
+      pendingSignal ??= signal
+      return
+    }
     stopping = true
     killRunningTools()
     void (async () => {
@@ -198,7 +227,7 @@ export async function runCopy(config: ScrubCopyConfig, options: RunOptions = {})
       } catch {
         // Nothing more to do.
       }
-      process.exit(signal === 'SIGINT' ? 130 : 143)
+      process.exit(exitCode(signal))
     })()
   }
   const onInt = (): void => onSignal('SIGINT')
@@ -274,7 +303,7 @@ export async function runCopy(config: ScrubCopyConfig, options: RunOptions = {})
       if (previousJournal.unfinished) {
         log('An earlier run stopped during the swap. Rolling its collections back.')
         try {
-          await rollbackSwap(targetDb, previousJournal)
+          await rollbackSwap(targetDb, previousJournal, { stage: stagePrefix, prev: prevPrefix })
           previousJournal.setPhase('rolled-back')
         } catch (error) {
           protectStage = true
@@ -297,6 +326,22 @@ export async function runCopy(config: ScrubCopyConfig, options: RunOptions = {})
       if (cleaned.kept.length > 0) throw new CopyRefusedError('unfinished-run', `the earlier run could not be cleaned up fully (${cleaned.kept.length} items kept)`)
       Manifest.remove(config.stateDir)
     }
+    // Stage collections an earlier run left after its manifest was gone (a restore that was killed can finish writing
+    // after the clean-up). Each one is dropped only if the ledger recorded that exact name for this database and it
+    // has the stage prefix. Any other collection with the prefix is not touched, and the run refuses later.
+    const ledger = StageLedger.read(config.stateDir)
+    if (ledger && ledger.db === config.target.db) {
+      const own = new Set(ledger.names.filter((n) => n.startsWith(stagePrefix) && n !== stagePrefix))
+      let dropped = 0
+      for (const c of await targetDb.listCollections({}, { nameOnly: true }).toArray()) {
+        if (own.has(c.name)) {
+          await targetDb.dropCollection(c.name)
+          dropped++
+        }
+      }
+      if (dropped > 0) log(`Dropped ${dropped} stage collections an earlier run left, each one named in the stage ledger.`)
+    }
+    if ((await targetDb.listCollections({}, { nameOnly: true }).toArray()).every((c) => !c.name.startsWith(stagePrefix))) StageLedger.clear(config.stateDir)
     const leftPrev = await findPrev(targetDb, prevPrefix)
     if (leftPrev.length > 0) {
       throw new CopyRefusedError(
@@ -406,11 +451,11 @@ export async function runCopy(config: ScrubCopyConfig, options: RunOptions = {})
     if (existingStage.length > 0) throw new CopyRefusedError('stage-exists', 'collections with the stage prefix are already on the target and this run did not make them')
 
     await enter('restore the stage copy')
-    for (const name of logical) manifest.add({ kind: 'stage-collection', db: config.target.db, name: `${stagePrefix}${name}` })
     const carry = await setAside(targetDb, config.carryOver ?? [], config.sentinel)
-    for (const name of carry.keys()) {
-      if (!logical.includes(name)) manifest.add({ kind: 'stage-collection', db: config.target.db, name: `${stagePrefix}${name}` })
-    }
+    const stageNamesMade = [...new Set([...logical, ...carry.keys()])].map((name) => `${stagePrefix}${name}`)
+    // The ledger and the manifest both list each stage collection before it exists.
+    StageLedger.add(config.stateDir, config.target.db, stageNamesMade)
+    for (const name of stageNamesMade) manifest.add({ kind: 'stage-collection', db: config.target.db, name })
     report.targetTouched = true
     log('Restoring the scrubbed copy into the target under the stage prefix.')
     await restoreArchive({ scratchDir: scratch, uri: config.target.uri, archive, fromDb: tempDbName, toDb: config.target.db, collectionPrefix: stagePrefix })
@@ -475,14 +520,28 @@ export async function runCopy(config: ScrubCopyConfig, options: RunOptions = {})
       const name = stageName.slice(stagePrefix.length)
       entries.push({ name, stage: stageName, prev: `${prevPrefix}${name}`, hadLive: await exists(targetDb, name) })
     }
+    swapping = true
     journal = Journal.start(config.stateDir, config.target.db, entries)
     log(`Swapping ${entries.length} collections.`)
     try {
-      await performSwap(targetDb, journal, options.swapHooks)
+      await performSwap(targetDb, journal, { stage: stagePrefix, prev: prevPrefix }, options.swapHooks, () => pendingSignal !== undefined)
+      if (pendingSignal !== undefined) {
+        // The swap got to the end before the signal was looked at. The post-copy commands have not run, so put the old
+        // collections back, the same as a swap that was stopped part way.
+        try {
+          await rollbackSwap(targetDb, journal, { stage: stagePrefix, prev: prevPrefix })
+          journal.setPhase('rolled-back')
+        } catch (rollbackError) {
+          throw new SwapRollbackError(`the run was stopped by ${pendingSignal} and the rollback failed (${describeError(rollbackError)}). ${describeStates(journal)}`)
+        }
+        throw new CopyFailedError('the swap finished and was rolled back because the run was stopped. The target has its old collections.')
+      }
     } catch (error) {
       if (error instanceof SwapRollbackError) protectStage = true
       else if ((error as { name?: string }).name === 'SimulatedKill') protectStage = true
       throw error
+    } finally {
+      swapping = false
     }
     const swapped = new Set(entries.map((e) => e.name))
     const others = (await targetDb.listCollections({}, { nameOnly: true }).toArray()).filter(
@@ -509,7 +568,7 @@ export async function runCopy(config: ScrubCopyConfig, options: RunOptions = {})
       }
     }
     await enter('drop the previous copies')
-    await dropPrevCollections(targetDb, journal)
+    await dropPrevCollections(targetDb, journal, { stage: stagePrefix, prev: prevPrefix })
     report.swap.state = 'complete'
     report.swap.prevDropped = true
     report.status = 'passed'
@@ -518,7 +577,7 @@ export async function runCopy(config: ScrubCopyConfig, options: RunOptions = {})
   } catch (error) {
     report.status = error instanceof CopyRefusedError ? 'refused' : 'failed'
     report.stoppedAt = step
-    report.reason = describeError(error)
+    report.reason = pendingSignal !== undefined ? `stopped by ${pendingSignal}: ${describeError(error)}` : describeError(error)
     log(`Stopped at ${step}: ${report.reason}`)
     if (journal && !report.swap) {
       report.swap = {
@@ -543,6 +602,7 @@ export async function runCopy(config: ScrubCopyConfig, options: RunOptions = {})
     } catch {
       log('The report could not be written.')
     }
+    if (pendingSignal !== undefined) process.exit(exitCode(pendingSignal))
   }
   return report
 }

@@ -78,6 +78,40 @@ export class Manifest {
   }
 }
 
+// The names of the stage collections this tool has recorded on a target, kept apart from the manifest. The manifest is
+// removed once a clean-up finishes, but a tool killed while it restored can leave a collection behind after that. The
+// ledger stays until a run sees no stage collection left on the target, so a later run can tell a collection this
+// tool made from one it did not. It holds names only.
+export type LedgerData = { version: 1; db: string; names: string[] }
+
+export class StageLedger {
+  static file(stateDir: string): string {
+    return join(stateDir, 'stage-ledger.json')
+  }
+
+  static read(stateDir: string): LedgerData | undefined {
+    const raw = readJson(StageLedger.file(stateDir))
+    if (raw === undefined) return undefined
+    const data = raw as Partial<LedgerData>
+    if (data.version !== 1 || typeof data.db !== 'string' || !Array.isArray(data.names) || !data.names.every((n) => typeof n === 'string')) {
+      throw new Error('the stage ledger in the state folder is not one this version wrote')
+    }
+    return data as LedgerData
+  }
+
+  // Adds names before the collections exist. A ledger for another database is replaced.
+  static add(stateDir: string, db: string, names: string[]): void {
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+    const current = StageLedger.read(stateDir)
+    const kept = current && current.db === db ? current.names : []
+    writeAtomic(StageLedger.file(stateDir), { version: 1, db, names: [...new Set([...kept, ...names])].sort() })
+  }
+
+  static clear(stateDir: string): void {
+    rmSync(StageLedger.file(stateDir), { force: true })
+  }
+}
+
 // `moving` is written before the first rename of a collection, so a run killed between a rename and the next journal
 // write still reads as unfinished. For a collection in any state but `untouched`, the rollback looks at the live,
 // stage and prev names in the database, whichever of the two renames happened.

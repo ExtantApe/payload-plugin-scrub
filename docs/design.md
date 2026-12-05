@@ -26,6 +26,7 @@ Rules: **keep** (value stays), **fake** (replaced by a keyed, consistent fake), 
 | `org-name` | fake | Companies, labs, organizations. |
 | `phone` | fake: `+1 NXX 555 01xx x12345` pattern, with the area code (one of 48 US geographic codes from a fixed list; the number is always 555-0100 to 555-0199) and the 5-digit extension taken from the keyed hash | |
 | `street-address` | fake lines and city | Region and country stay. The city is a real US city by default, or a made-up one with `cityNames: 'made-up'`. |
+| `street-line` | fake: street number and name only | For an address stored in separate fields. The city, state, postal code and country fields are tagged `label` and stay as stored. The same value gives the same line as `street-address`. |
 | `postal-code` | coarse: first 3 characters | The length is a plugin setting from 1 to 3, and a shorter code keeps less. |
 | `geo-point` | coarse: 1 decimal place | Payload `point` fields and latitude and longitude number pairs. About 11 km. |
 | `birth-date` | coarse: the real month and year stay, the day is made up (owner, 2026-12-03) | Reachable only by a tag. The made-up day comes from the keyed hash, so it is stable inside one run and always a valid day for that month. |
@@ -235,7 +236,7 @@ The report is written as `report.json` and `report.md` and printed in the run lo
 - A failure during the swap reads the journal and renames the collections already swapped back from `prev`, then cleans up. If the rollback fails, the report states which collections are in which state and the run ends with a failing status.
 - Clean-up may drop temp and stage. It never drops a `prev` collection while the journal shows a swap that is not done. In that state it rolls back from `prev` or stops and reports, and it leaves `prev` alone.
 - `prev` collections are dropped only after every post-copy command has succeeded. If one fails, they stay and the report says so.
-- A killed run is cleaned up by the next one, which reads the previous manifest and journal. It removes only temp and stage, and rolls back or stops on `prev` as above.
+- A killed run is cleaned up by the next one, which reads the previous manifest and journal. It removes only temp and stage, and rolls back or stops on `prev` as above. A stage collection with no manifest entry left is dropped only if the stage ledger names it. A stop signal during the swap is held until the swap has rolled back, and the tools run in a process group that ends with the run.
 - Logs and reports hold counts only.
 
 ## Repo layout

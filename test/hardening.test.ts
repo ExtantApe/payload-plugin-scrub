@@ -1,12 +1,14 @@
-import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Db } from 'mongodb'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type ScrubCopyConfig, CopyRefusedError } from '../src/index.js'
 import { checkSpace } from '../src/checks/checks.js'
 import { assertTempServerLoopback, checkTargetNames } from '../src/pipeline/guard.js'
 import { helloHosts, uriReachesElsewhere } from '../src/pipeline/hosts.js'
 import { Journal } from '../src/pipeline/state.js'
+import { assertJournalNames, dropPrevCollections, rollbackSwap } from '../src/pipeline/swap.js'
 
 // No database here. These cover the free space check, the temp host check and the swap journal.
 
@@ -76,6 +78,18 @@ describe('check 2: the temp connection string stays on this machine', () => {
     refuses('mongodb://127.0.0.1:27018/?PROXYHOST=proxy.example')
     refuses('mongodb://127.0.0.1:27018/?directConnection=true&proxyUsername=a&proxyPassword=b')
   })
+  it('refuses option names and values written with percent codes, which the driver decodes', () => {
+    refuses('mongodb://127.0.0.1:27018/?%70roxyHost=127.0.0.9')
+    refuses('mongodb://127.0.0.1:27018/?directConnection=true&replica%53et=rs0')
+    refuses('mongodb://127.0.0.1:27018/?load%42alanced=true')
+    refuses('mongodb://127.0.0.1:27018/?loadBalanced=%74rue')
+    refuses('mongodb://127.0.0.1:27018/?%50ROXY%48OST=proxy.example')
+    expect(uriReachesElsewhere('mongodb://127.0.0.1:27018/?%70roxyHost=x')).toBe('it names a proxy')
+  })
+  it('accepts a plain loopback string with a percent-coded option that reaches nowhere, and keeps a bad code as written', () => {
+    expect(() => checkTargetNames(names('mongodb://127.0.0.1:27018/?app%4eame=x'))).not.toThrow()
+    expect(() => checkTargetNames(names('mongodb://127.0.0.1:27018/?appName=%E0%A4%A'))).not.toThrow()
+  })
   it('refuses a replica set name', () => {
     refuses('mongodb://127.0.0.1:27018/?replicaSet=rs0')
     refuses('mongodb://127.0.0.1:27018/?directConnection=true&REPLICASET=rs0')
@@ -142,5 +156,44 @@ describe('the swap journal', () => {
   })
   it('keeps the journal file private to this user', () => {
     expect(statSync(Journal.file(root)).mode & 0o777).toBe(0o600)
+  })
+})
+
+describe('the swap journal is held to this run\'s names', () => {
+  const prefixes = { stage: '_scrub_stage_', prev: '_scrub_prev_' }
+  // A database that fails the test if anything calls it.
+  const untouchable = (name: string) =>
+    new Proxy({ databaseName: name }, {
+      get(target, key) {
+        if (key === 'databaseName') return target.databaseName
+        throw new Error(`the database was used (${String(key)})`)
+      },
+    }) as unknown as Db
+  const journalWith = (db: string, entry: { name: string; stage: string; prev: string }) => {
+    const dir = join(root, `j-${Math.random().toString(36).slice(2)}`)
+    mkdirSync(dir)
+    const journal = Journal.start(dir, db, [{ ...entry, hadLive: true }])
+    journal.setState(entry.name, 'moving')
+    return journal
+  }
+
+  it('accepts names that follow the prefixes', () => {
+    const journal = journalWith('t', { name: 'people', stage: '_scrub_stage_people', prev: '_scrub_prev_people' })
+    expect(() => assertJournalNames(untouchable('t'), journal, prefixes)).not.toThrow()
+  })
+
+  it.each([
+    ['a stage name that is a live collection', { name: 'people', stage: 'orders', prev: '_scrub_prev_people' }, 't'],
+    ['a prev name that is a live collection', { name: 'people', stage: '_scrub_stage_people', prev: 'orders' }, 't'],
+    ['a stage name for another collection', { name: 'people', stage: '_scrub_stage_orders', prev: '_scrub_prev_people' }, 't'],
+    ['a live name with the stage prefix', { name: '_scrub_stage_x', stage: '_scrub_stage__scrub_stage_x', prev: '_scrub_prev__scrub_stage_x' }, 't'],
+    ['a system collection', { name: 'system.js', stage: '_scrub_stage_system.js', prev: '_scrub_prev_system.js' }, 't'],
+    ['another database', { name: 'people', stage: '_scrub_stage_people', prev: '_scrub_prev_people' }, 'other'],
+  ])('refuses %s, rolls nothing back and drops nothing', async (_why, entry, db) => {
+    const journal = journalWith(db, entry)
+    const target = untouchable('t')
+    expect(() => assertJournalNames(target, journal, prefixes)).toThrow(/does not match this run/)
+    await expect(rollbackSwap(target, journal, prefixes)).rejects.toThrow(/does not match this run/)
+    await expect(dropPrevCollections(target, journal, prefixes)).rejects.toThrow(/does not match this run/)
   })
 })

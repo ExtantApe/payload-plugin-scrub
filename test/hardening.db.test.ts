@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { SimulatedKill, runCopy } from '../src/index.js'
 import { removeSystemCollections } from '../src/pipeline/guard.js'
-import { Journal, Manifest } from '../src/pipeline/state.js'
+import { Journal, Manifest, StageLedger } from '../src/pipeline/state.js'
 import { dumpDatabase, toolsAvailable } from '../src/pipeline/tools.js'
 import { type World, Worlds, ids } from './helpers/copyworld.js'
 import { buildChild, removeBuild, startChild } from './helpers/child.js'
@@ -321,4 +321,185 @@ describe.skipIf(!docker)('files with scrubbed data in them', () => {
     expect(statSync(file).mode & 0o777).toBe(0o600)
     expect(statSync(file).size).toBeGreaterThan(3)
   }, 60_000)
+})
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+describe.skipIf(!docker)('a stop signal during the swap', () => {
+  // The child waits inside the swap, gets the signal, and is let go afterwards. The swap has to finish or roll back by
+  // itself, and the exit comes after that.
+  it.each([
+    ['audit:old:before', 'SIGTERM', 143, 'before the first rename'],
+    ['audit:new:before', 'SIGTERM', 143, 'between the two renames of one collection'],
+    ['audit:new:before', 'SIGINT', 130, 'between the two renames of one collection'],
+    ['scrub_sentinel:new:after', 'SIGTERM', 143, 'after the very last rename'],
+  ] as const)('at %s, %s waits for the swap, rolls back and exits with %i (%s)', async (point, signal, code, _where) => {
+    if (!worlds) return
+    const w = await make({ extraTarget: LIVE_AUDIT })
+    const before = await dumpTarget(w)
+    const child = startChild(script, paramsFile(w, { swap: point }))
+    await child.waitFor('PAUSED')
+    child.process.kill(signal)
+
+    // The run must still be there, with the stage collections and the journal as the swap left them.
+    let ended = false
+    void child.exited.then(() => (ended = true))
+    await sleep(700)
+    expect(ended).toBe(false)
+    expect(existsSync(Manifest.file(w.stateDir))).toBe(true)
+    expect(Journal.read(w.stateDir)?.data.phase).toBe('swapping')
+    if (point === 'audit:old:before') expect(await names(w)).toContain('_scrub_stage_audit')
+    if (point === 'audit:new:before') expect(await names(w)).not.toContain('audit')
+
+    writeFileSync(join(w.dir, 'resume'), '')
+    const done = await child.exited
+    expect(done.signal).toBeNull()
+    expect(done.code).toBe(code)
+
+    expect(await dumpTarget(w)).toBe(before)
+    expect((await names(w)).some((n) => n.startsWith('_scrub_'))).toBe(false)
+    expect(Journal.read(w.stateDir)?.data.phase).toBe('rolled-back')
+    expect(Journal.read(w.stateDir)?.unfinished).toBe(false)
+    expect(existsSync(Manifest.file(w.stateDir))).toBe(false)
+    expect(await tempLeft(w)).toBe(0)
+    expect(scratchLeft(w)).toEqual([])
+    const written = JSON.parse(readFileSync(join(w.dir, 'report', 'report.json'), 'utf8')) as { status: string; reason: string }
+    expect(written.status).toBe('failed')
+    expect(written.reason).toContain(signal)
+  }, 240_000)
+})
+
+describe.skipIf(!docker)('a kill during the stage restore', () => {
+  // A stand-in for mongorestore: it does the real restore, and when the target is the stage prefix it then waits, so the
+  // test can kill the run while the tool is still going.
+  function fakeTools(w: World): { env: NodeJS.ProcessEnv; marker: string; pidFile: string } {
+    const bin = join(w.dir, 'fakebin')
+    mkdirSync(bin)
+    const marker = join(w.dir, 'in-restore')
+    const pidFile = join(w.dir, 'sleep.pid')
+    const file = join(bin, 'mongorestore')
+    writeFileSync(
+      file,
+      [
+        '#!/bin/sh',
+        'real=$(PATH="$REAL_PATH" command -v mongorestore)',
+        '"$real" "$@" || exit $?',
+        'case "$*" in',
+        '  *_scrub_stage_*) sleep 300 & echo $! > "$FAKE_DIR/sleep.pid"; touch "$FAKE_DIR/in-restore"; wait ;;',
+        'esac',
+        '',
+      ].join('\n'),
+    )
+    chmodSync(file, 0o755)
+    return { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, REAL_PATH: process.env.PATH, FAKE_DIR: w.dir }, marker, pidFile }
+  }
+
+  it.each([
+    ['the manifest is still there', false],
+    ['the manifest is gone', true],
+  ] as const)('stops the tool with the run, and the next run clears the stage collections it can prove are its own (%s)', async (_name, dropManifest) => {
+    if (!worlds) return
+    const w = await make({ extraTarget: LIVE_AUDIT })
+    const before = await dumpTarget(w)
+    const fake = fakeTools(w)
+    const child = startChild(script, paramsFile(w, {}), fake.env)
+    let sleeper = 0
+    try {
+      for (let i = 0; i < 1200 && !existsSync(fake.marker); i++) await sleep(100)
+      expect(existsSync(fake.marker)).toBe(true)
+      sleeper = Number(readFileSync(fake.pidFile, 'utf8').trim())
+      expect(alive(sleeper)).toBe(true)
+      expect((await names(w)).some((n) => n.startsWith('_scrub_stage_'))).toBe(true)
+
+      child.process.kill('SIGKILL')
+      await child.exited
+
+      // The tool and everything it started go within a few seconds of the parent.
+      for (let i = 0; i < 100 && alive(sleeper); i++) await sleep(100)
+      expect(alive(sleeper)).toBe(false)
+    } finally {
+      child.process.kill('SIGKILL')
+      if (sleeper > 0 && alive(sleeper)) process.kill(sleeper, 'SIGKILL')
+    }
+    expect(existsSync(StageLedger.file(w.stateDir))).toBe(true)
+    if (dropManifest) {
+      rmSync(Manifest.file(w.stateDir), { force: true })
+      await tempDb(w).dropDatabase()
+    }
+
+    const lines: string[] = []
+    const next = await runCopy(w.config, { log: (l) => lines.push(l) })
+    expect(next.status).toBe('passed')
+    expect((await names(w)).some((n) => n.startsWith('_scrub_'))).toBe(false)
+    expect(existsSync(StageLedger.file(w.stateDir))).toBe(false)
+    expect(existsSync(Manifest.file(w.stateDir))).toBe(false)
+    if (dropManifest) expect(lines.join('\n')).toContain('named in the stage ledger')
+    expect(before).not.toBe(await dumpTarget(w))
+  }, 300_000)
+
+  it('leaves a stage-prefixed collection the ledger does not name, and refuses', async (ctx) => {
+    if (!worlds) return ctx.skip()
+    const w = await make()
+    await target(w).collection('_scrub_stage_mystery').insertOne({ a: 1 })
+    StageLedger.add(w.stateDir, w.names.target, ['_scrub_stage_people'])
+    const report = await runCopy(w.config, quiet)
+    expect(report.status).toBe('refused')
+    expect(report.reason).toContain('stage prefix')
+    expect(await target(w).collection('_scrub_stage_mystery').countDocuments({})).toBe(1)
+  }, 180_000)
+})
+
+describe.skipIf(!docker)('the manifest follows real paths', () => {
+  it('leaves alone a link and a path that climbs out through a link, and still removes its own folder', async (ctx) => {
+    if (!worlds) return ctx.skip()
+    const w = await make()
+    const root = (worlds as Worlds).rootDir
+    // Outside the scratch folder (w.dir), inside the test's own root.
+    const victim = join(root, `victim-${w.names.temp}`)
+    mkdirSync(victim)
+    writeFileSync(join(victim, 'keep.txt'), 'keep')
+    const sibling = join(root, 'payload-scrub-climb')
+    mkdirSync(sibling)
+    writeFileSync(join(sibling, 'keep.txt'), 'keep')
+    symlinkSync(victim, join(w.dir, 'link'))
+    symlinkSync(victim, join(w.dir, 'payload-scrub-evil'))
+    const own = join(w.dir, 'payload-scrub-oldrun')
+    mkdirSync(own)
+    writeFileSync(join(own, 'x.txt'), 'x')
+    const m = Manifest.start(w.stateDir, 'old')
+    m.add({ kind: 'path', path: join(w.dir, 'payload-scrub-evil') })
+    m.add({ kind: 'path', path: `${w.dir}/link/../payload-scrub-climb` })
+    m.add({ kind: 'path', path: own })
+    const lines: string[] = []
+    const report = await runCopy(w.config, { log: (l) => lines.push(l) })
+    expect(report.status).toBe('passed')
+    expect(readFileSync(join(victim, 'keep.txt'), 'utf8')).toBe('keep')
+    expect(readFileSync(join(sibling, 'keep.txt'), 'utf8')).toBe('keep')
+    expect(existsSync(own)).toBe(false)
+    expect(lines.join('\n')).toContain('ignored 2 that did not match')
+  }, 180_000)
+})
+
+describe.skipIf(!docker)('a swap journal with names that are not this run\'s', () => {
+  it('is refused and the target is not touched', async (ctx) => {
+    if (!worlds) return ctx.skip()
+    const w = await make({ extraTarget: LIVE_AUDIT })
+    const before = await dumpTarget(w)
+    // A hand-edited journal that would rename live people to a stage name and live orders to people.
+    const j = Journal.start(w.stateDir, w.names.target, [{ name: 'people', stage: 'parked_people', prev: 'orders', hadLive: true }])
+    j.setState('people', 'moving')
+    const report = await runCopy(w.config, quiet)
+    expect(report.status).toBe('failed')
+    expect(report.reason).toContain('does not match this run')
+    expect(await dumpTarget(w)).toBe(before)
+    expect(await names(w)).not.toContain('parked_people')
+  }, 180_000)
 })

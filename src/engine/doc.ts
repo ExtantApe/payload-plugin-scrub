@@ -9,6 +9,7 @@ import {
   fakePersonalUrl,
   fakePhone,
   fakeStreetAddress,
+  fakeStreetLine,
   fakeUniqueText,
   scrubText,
 } from '../fakers/index.js'
@@ -174,6 +175,8 @@ function fakeByType(type: DataType | undefined, value: unknown, ctx: DocContext)
       return s(fakePhone)
     case 'url-personal':
       return s(fakePersonalUrl)
+    case 'street-line':
+      return s(fakeStreetLine)
     case 'street-address':
       return mapMany<string>(value, (v) => {
         const a = fakeStreetAddress(key, v)

@@ -34,9 +34,43 @@ export async function findPrev(db: Db, prevPrefix: string): Promise<string[]> {
   return all.map((c) => c.name).filter((n) => n.startsWith(prevPrefix)).sort()
 }
 
-export async function performSwap(db: Db, journal: Journal, hooks: SwapHooks = {}): Promise<void> {
+export type SwapPrefixes = { stage: string; prev: string }
+
+// Thrown inside the swap when the run was asked to stop. It is caught by the swap itself, which rolls back.
+class SwapStopRequested extends Error {}
+
+// A journal is a file on disk, so before the swap moves or drops anything it holds every name in it to this run's
+// prefixes and to the database it is working on. A name that fits neither is refused and nothing is touched.
+export function assertJournalNames(db: Db, journal: Journal, prefixes: SwapPrefixes): void {
+  const bad = (why: string): never => {
+    throw new CopyFailedError(`the swap journal does not match this run (${why}), so nothing was moved or dropped`)
+  }
+  if (journal.data.db !== db.databaseName) bad('it names another database')
+  if (prefixes.stage === '' || prefixes.prev === '') bad('a prefix is empty')
+  const seen = new Set<string>()
+  for (const e of journal.data.collections) {
+    if (typeof e?.name !== 'string' || typeof e.stage !== 'string' || typeof e.prev !== 'string') bad('an entry is not text')
+    if (e.name === '' || e.name.startsWith('system.') || e.name.startsWith(prefixes.stage) || e.name.startsWith(prefixes.prev)) bad('a live name is not one the copy makes')
+    if (e.stage !== `${prefixes.stage}${e.name}`) bad('a stage name does not have the stage prefix')
+    if (e.prev !== `${prefixes.prev}${e.name}`) bad('a previous name does not have the prev prefix')
+    if (seen.has(e.name)) bad('a collection is listed twice')
+    seen.add(e.name)
+  }
+}
+
+export async function performSwap(
+  db: Db,
+  journal: Journal,
+  prefixes: SwapPrefixes,
+  hooks: SwapHooks = {},
+  // Asked before each collection starts. True means stop and roll back. A collection that has started always finishes
+  // both of its renames first.
+  shouldStop: () => boolean = () => false,
+): Promise<void> {
   try {
+    assertJournalNames(db, journal, prefixes)
     for (const entry of journal.data.collections) {
+      if (shouldStop()) throw new SwapStopRequested('the run was asked to stop')
       // The intent goes to disk before the first rename of this collection.
       journal.setState(entry.name, 'moving')
       if (entry.hadLive) {
@@ -58,13 +92,14 @@ export async function performSwap(db: Db, journal: Journal, hooks: SwapHooks = {
     if (error instanceof SimulatedKill) throw error
     const cause = describeError(error)
     try {
-      await rollbackSwap(db, journal)
+      await rollbackSwap(db, journal, prefixes)
       journal.setPhase('rolled-back')
     } catch (rollbackError) {
       throw new SwapRollbackError(
         `the swap failed (${cause}) and the rollback failed (${describeError(rollbackError)}). ${describeStates(journal)}`,
       )
     }
+    if (error instanceof SwapStopRequested) throw new CopyFailedError('the swap was stopped and rolled back. The target has its old collections.')
     throw new CopyFailedError(`the swap failed (${cause}) and was rolled back. The target has its old collections.`)
   }
 }
@@ -81,7 +116,8 @@ export function describeStates(journal: Journal): string {
 
 // Puts the old collections back. It looks at what is in the database, and uses the journal for what the target
 // held before. It never drops a `prev` collection. If a collection is in a state it cannot read, it stops and says so.
-export async function rollbackSwap(db: Db, journal: Journal): Promise<void> {
+export async function rollbackSwap(db: Db, journal: Journal, prefixes: SwapPrefixes): Promise<void> {
+  assertJournalNames(db, journal, prefixes)
   for (const entry of journal.data.collections) {
     const [live, prev, stage] = await Promise.all([exists(db, entry.name), exists(db, entry.prev), exists(db, entry.stage)])
     if (prev) {
@@ -98,7 +134,8 @@ export async function rollbackSwap(db: Db, journal: Journal): Promise<void> {
 }
 
 // Drops the previous copies. Only called after every post-copy command succeeded.
-export async function dropPrevCollections(db: Db, journal: Journal): Promise<number> {
+export async function dropPrevCollections(db: Db, journal: Journal, prefixes: SwapPrefixes): Promise<number> {
+  assertJournalNames(db, journal, prefixes)
   let dropped = 0
   for (const entry of journal.data.collections) {
     if (entry.hadLive && (await exists(db, entry.prev))) {

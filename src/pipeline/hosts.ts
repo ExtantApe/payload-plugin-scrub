@@ -46,7 +46,7 @@ export function uriHosts(uri: string): string[] {
   return hosts
     .split(',')
     .filter((h) => h.trim() !== '')
-    .map((h) => normalizeHost(h))
+    .map((h) => normalizeHost(decode(h)))
 }
 
 export function hostsOverlap(a: readonly string[], b: readonly string[]): boolean {
@@ -54,7 +54,17 @@ export function hostsOverlap(a: readonly string[], b: readonly string[]): boolea
   return b.some((h) => set.has(h))
 }
 
-// The query options of a connection string, with the names in lower case. Values are kept as written.
+// Percent-decoding as the driver does it. Text that does not decode is kept as written.
+function decode(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+
+// The query options of a connection string, with the names decoded and in lower case, and the values decoded. The
+// driver decodes both, so `%70roxyHost` is `proxyHost`.
 export function uriOptions(uri: string): Map<string, string> {
   const out = new Map<string, string>()
   const q = uri.indexOf('?')
@@ -62,8 +72,8 @@ export function uriOptions(uri: string): Map<string, string> {
   for (const pair of uri.slice(q + 1).split('&')) {
     if (pair === '') continue
     const eq = pair.indexOf('=')
-    const key = (eq === -1 ? pair : pair.slice(0, eq)).toLowerCase()
-    out.set(key, eq === -1 ? '' : pair.slice(eq + 1))
+    const key = decode(eq === -1 ? pair : pair.slice(0, eq)).toLowerCase()
+    out.set(key, eq === -1 ? '' : decode(pair.slice(eq + 1)))
   }
   return out
 }
