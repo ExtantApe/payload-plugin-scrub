@@ -58,6 +58,9 @@ export type ScrubDatabaseOptions = PlanOptions & {
   postalCodeLength?: number
   /** Documents per batch. Default 500. */
   batchSize?: number
+  // Called once for every record that keeps its real values, with the collection name and the stored `_id`.
+  // The copy pipeline uses it to leave those records out of its leak sweep. Never write the ids to a report.
+  onRecordKeptReal?: (collection: string, id: unknown) => void
 }
 
 export class ScrubEngineError extends Error {
@@ -344,7 +347,10 @@ export async function scrubDatabase(options: ScrubDatabaseOptions): Promise<Scru
         }
         const out = scrubDocument(own.level, doc, { ...ctx, mode })
         if (isFlag && Object.hasOwn(out, flagState.name)) out[flagState.name] = mode === 'real'
-        if (category === 'real') r.recordsReal++
+        if (category === 'real') {
+          r.recordsReal++
+          options.onRecordKeptReal?.(name, doc._id)
+        }
         else if (category === 'mixed') r.recordsMixed++
         else r.recordsScrubbed++
         return out

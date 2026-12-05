@@ -31,19 +31,30 @@ process.on('exit', () => {
   for (const name of [...started]) removeContainer(name)
 })
 
-export type TestMongo = { client: MongoClient; containerName: string; stop: () => Promise<void> }
+export type TestMongo = {
+  client: MongoClient
+  uri: string
+  containerName: string
+  // Only when started with `{ second: true }`: a second server inside the same container, on its own port.
+  second?: { client: MongoClient; uri: string }
+  stop: () => Promise<void>
+}
 
 function docker(args: string[]): string {
   // stderr is piped, not shown: mongosh prints connection errors while the server is still starting.
   return execFileSync('docker', args, { encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
 
-export async function startMongo(): Promise<TestMongo> {
+// With `second`, the container also runs a second mongod on another loopback port. The copy tests need two servers
+// with different host:port strings (the temp server and the target server), and this keeps it to one container.
+export async function startMongo(options: { second?: boolean } = {}): Promise<TestMongo> {
   const name = `scrub-test-${process.pid}-${randomBytes(4).toString('hex')}`
   started.add(name)
   let client: MongoClient | undefined
+  let secondClient: MongoClient | undefined
   const stop = async (): Promise<void> => {
     try {
+      await secondClient?.close()
       await client?.close()
     } finally {
       removeContainer(name)
@@ -51,7 +62,7 @@ export async function startMongo(): Promise<TestMongo> {
   }
   try {
     docker([
-      'run', '-d', '--label', 'co.ci=1', '--name', name, '--tmpfs', '/data/db:rw,size=512m', '-p', '127.0.0.1::27017',
+      'run', '-d', '--label', 'co.ci=1', '--name', name, '--tmpfs', '/data/db:rw,size=512m', '-p', '127.0.0.1::27017', ...(options.second ? ['-p', '127.0.0.1::27018'] : []),
       'mongo:7.0', '--replSet', 'rs0', '--bind_ip_all', '--wiredTigerCacheSizeGB', '0.25',
     ])
     const port = /:(\d+)\s*$/m.exec(docker(['port', name, '27017/tcp']))?.[1]
@@ -75,7 +86,19 @@ export async function startMongo(): Promise<TestMongo> {
       if (i > 60) throw new Error('the replica set did not elect a primary')
       await new Promise((r) => setTimeout(r, 500))
     }
-    return { client, containerName: name, stop }
+    const uri = `mongodb://127.0.0.1:${port}/?directConnection=true`
+    let second: TestMongo['second']
+    if (options.second) {
+      const port2 = /:(\d+)\s*$/m.exec(docker(['port', name, '27018/tcp']))?.[1]
+      if (!port2) throw new Error('could not read the second published port')
+      docker(['exec', name, 'sh', '-c', 'mkdir -p /data/db2 && mongod --port 27018 --dbpath /data/db2 --bind_ip_all --fork --logpath /tmp/second.log --wiredTigerCacheSizeGB 0.25 >/dev/null'])
+      const uri2 = `mongodb://127.0.0.1:${port2}/?directConnection=true`
+      secondClient = new MongoClient(uri2, { serverSelectionTimeoutMS: 30_000 })
+      await secondClient.connect()
+      await secondClient.db('admin').command({ ping: 1 })
+      second = { client: secondClient, uri: uri2 }
+    }
+    return { client, uri, containerName: name, second, stop }
   } catch (e) {
     await stop()
     throw e

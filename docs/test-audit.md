@@ -2,6 +2,12 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-05: after the copy command, checks and swap
+
+- Promises covered by tests: every refusal in the design (archive age and URL, target database and host off the allow-list, source as target, no sentinel, sentinel in the source, temp host not loopback or equal to the target or source, maintenance mode off, previous copies left, a temp database the run did not make); a failed check leaves the target untouched; each of the checks fails on the thing it is for (leak sweep, secrets, counts, links, flags, space); the report and the logs hold no stored value (a canary run, a failing post-copy command that names an email, a damaged archive); a failed swap rolls back; a killed swap leaves previous copies and the next run rolls back or stops; clean-up removes only what the manifest lists and leaves look-alike names; the previous copies drop only after every post-copy command; carry-over wins on `_id` and unique keys, and a break in links stops the run; the command line exit codes and the dynamic import of the config.
+- Gaps added: all of the above, in `test/guard.test.ts`, `test/copy.db.test.ts` and `test/checks.db.test.ts`. 228 tests in all.
+- Gaps skipped: a gzip archive and a hosted cluster (needs a real service); a replica-set target and views in the archive (the engine drops views, and the pipeline has no code specific to them); rollback of a collection the target never had, beyond the swap that was killed on one (it follows the same branch); every unit of the report text (the canary run covers it); the speed and memory of the leak sweep on large collections (it holds hashes only, but it has not been measured).
+
 ## 2026-12-04, round 7: after the fourth review
 
 - Promises covered by tests: a rich text number survives only on the node type that owns its key and inside Lexical's range (a list item `value` of a phone number, a made-up node type, an untyped node, an out-of-range `format` and a key on the wrong node type all become 0, and the real structure numbers of root, paragraph, text, list, list item and table cells stay); an `_id` that is binary, an object or a date stops the run like a text one; a bad `_id` in a later collection means no earlier collection is written.

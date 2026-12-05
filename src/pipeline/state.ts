@@ -1,0 +1,145 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+
+// The manifest and the swap journal. Both are small JSON files in the host's state folder, written whole and renamed
+// into place after every change, so a killed run leaves a readable file. They hold names and paths, never values.
+
+export type ManifestEntry =
+  | { kind: 'path'; path: string }
+  | { kind: 'temp-database'; db: string }
+  | { kind: 'stage-collection'; db: string; name: string }
+
+export type ManifestData = { version: 1; runId: string; startedAt: string; entries: ManifestEntry[] }
+
+function writeAtomic(file: string, data: unknown): void {
+  const tmp = `${file}.tmp`
+  writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 })
+  renameSync(tmp, file)
+}
+
+function readJson(file: string): unknown {
+  if (!existsSync(file)) return undefined
+  return JSON.parse(readFileSync(file, 'utf8'))
+}
+
+export class Manifest {
+  static file(stateDir: string): string {
+    return join(stateDir, 'manifest.json')
+  }
+
+  private constructor(
+    private readonly file: string,
+    readonly data: ManifestData,
+  ) {}
+
+  // Starts a manifest for this run. It is written at once, before anything is created.
+  static start(stateDir: string, runId: string): Manifest {
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+    const m = new Manifest(Manifest.file(stateDir), { version: 1, runId, startedAt: new Date().toISOString(), entries: [] })
+    writeAtomic(m.file, m.data)
+    return m
+  }
+
+  // The manifest an earlier run left, or undefined.
+  static readPrevious(stateDir: string): ManifestData | undefined {
+    const raw = readJson(Manifest.file(stateDir))
+    if (raw === undefined) return undefined
+    const data = raw as Partial<ManifestData>
+    if (data.version !== 1 || !Array.isArray(data.entries)) throw new Error('the manifest in the state folder is not one this version wrote')
+    return data as ManifestData
+  }
+
+  // Records what the run is about to create. The entry is on disk before the thing exists.
+  add(entry: ManifestEntry): void {
+    this.data.entries.push(entry)
+    writeAtomic(this.file, this.data)
+  }
+
+  static remove(stateDir: string): void {
+    rmSync(Manifest.file(stateDir), { force: true })
+  }
+}
+
+export type SwapState = 'untouched' | 'old-moved' | 'new-in-place' | 'done'
+
+export type JournalEntry = {
+  // The live collection name on the target.
+  name: string
+  stage: string
+  prev: string
+  // False when the target had no collection of that name, so there is nothing to move to `prev`.
+  hadLive: boolean
+  state: SwapState
+}
+
+export type JournalPhase = 'swapping' | 'swapped' | 'complete' | 'rolled-back'
+
+export type JournalData = {
+  version: 1
+  db: string
+  phase: JournalPhase
+  // True once the `prev` collections were dropped, after every post-copy command succeeded.
+  prevDropped: boolean
+  collections: JournalEntry[]
+}
+
+export class Journal {
+  static file(stateDir: string): string {
+    return join(stateDir, 'journal.json')
+  }
+
+  private constructor(
+    private readonly file: string,
+    readonly data: JournalData,
+  ) {}
+
+  static start(stateDir: string, db: string, collections: Omit<JournalEntry, 'state'>[]): Journal {
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+    const j = new Journal(Journal.file(stateDir), {
+      version: 1,
+      db,
+      phase: 'swapping',
+      prevDropped: false,
+      collections: collections.map((c) => ({ ...c, state: 'untouched' as const })),
+    })
+    writeAtomic(j.file, j.data)
+    return j
+  }
+
+  static read(stateDir: string): Journal | undefined {
+    const raw = readJson(Journal.file(stateDir))
+    if (raw === undefined) return undefined
+    const data = raw as Partial<JournalData>
+    if (data.version !== 1 || !Array.isArray(data.collections) || typeof data.db !== 'string') {
+      throw new Error('the swap journal in the state folder is not one this version wrote')
+    }
+    return new Journal(Journal.file(stateDir), data as JournalData)
+  }
+
+  save(): void {
+    writeAtomic(this.file, this.data)
+  }
+
+  setState(name: string, state: SwapState): void {
+    const entry = this.data.collections.find((c) => c.name === name)
+    if (!entry) throw new Error('the journal has no such collection')
+    entry.state = state
+    this.save()
+  }
+
+  setPhase(phase: JournalPhase, prevDropped?: boolean): void {
+    this.data.phase = phase
+    if (prevDropped !== undefined) this.data.prevDropped = prevDropped
+    this.save()
+  }
+
+  // True while a swap started and has not reached `swapped`.
+  get unfinished(): boolean {
+    return this.data.phase === 'swapping' && this.data.collections.some((c) => c.state !== 'untouched')
+  }
+
+  // True when `prev` collections may still exist from this journal.
+  get prevPending(): boolean {
+    return this.data.phase === 'swapped' && !this.data.prevDropped
+  }
+}

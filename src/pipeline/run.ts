@@ -1,0 +1,422 @@
+import { randomBytes } from 'node:crypto'
+import { basename, isAbsolute, join } from 'node:path'
+import { mkdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { MongoClient, type Db } from 'mongodb'
+import { checkCounts, checkCoverage, checkFlags, checkSecrets, checkSpace } from '../checks/checks.js'
+import { checkLinks, scanLinks } from '../checks/links.js'
+import { type CopyReport, writeReport } from '../checks/report.js'
+import { activeHashes, collectOriginals, leakSweep } from '../checks/sweep.js'
+import { type CheckResult, type Space, checkResult, listLogical } from '../checks/types.js'
+import { DEFAULT_FLAG_NAME } from '../flag.js'
+import { newRunKey } from '../fakers/seed.js'
+import { type PlanOptions, type ScrubConfigInput, buildPlan } from '../plan.js'
+import { scrubDatabase } from '../engine/run.js'
+import type { ScrubReport } from '../engine/report.js'
+import { findUntypedFields } from '../walk.js'
+import { mergeCarryOver, setAside } from './carryover.js'
+import type { ScrubCopyConfig } from './config.js'
+import { CopyFailedError, CopyRefusedError, SwapRollbackError, describeError } from './errors.js'
+import { assertSentinelAbsentFromSource, assertSentinelOnTarget, checkArchive, checkTargetNames } from './guard.js'
+import { Journal, Manifest, type ManifestData } from './state.js'
+import { type SwapHooks, describeStates, dropPrevCollections, findPrev, performSwap, rollbackSwap } from './swap.js'
+import { dumpDatabase, restoreArchive, runCommand } from './tools.js'
+
+export type RunOptions = {
+  // Where progress lines go. Default: standard output. They hold counts and names only.
+  log?: (line: string) => void
+  // A seam for tests, to stop or fail the swap between its steps.
+  swapHooks?: SwapHooks
+}
+
+const DEFAULT_STAGE = '_scrub_stage_'
+const DEFAULT_PREV = '_scrub_prev_'
+const SCRATCH_PREFIX = 'payload-scrub-'
+
+async function exists(db: Db, name: string): Promise<boolean> {
+  return (await db.listCollections({ name }, { nameOnly: true }).toArray()).length > 0
+}
+
+function validate(config: ScrubCopyConfig): { stagePrefix: string; prevPrefix: string } {
+  const bad = (msg: string): never => {
+    throw new CopyRefusedError('config', msg)
+  }
+  if (!config || typeof config !== 'object') bad('the config is not an object')
+  if (typeof config.isMaintenanceOn !== 'function') bad('isMaintenanceOn must be a function')
+  if (typeof config.stateDir !== 'string' || !isAbsolute(config.stateDir)) bad('stateDir must be an absolute path')
+  if (typeof config.source?.db !== 'string' || config.source.db === '') bad('source.db is required')
+  if (typeof config.temp?.uri !== 'string' || typeof config.target?.uri !== 'string') bad('temp.uri and target.uri are required')
+  const stagePrefix = config.stagePrefix ?? DEFAULT_STAGE
+  const prevPrefix = config.prevPrefix ?? DEFAULT_PREV
+  if (stagePrefix === '' || prevPrefix === '' || stagePrefix.startsWith(prevPrefix) || prevPrefix.startsWith(stagePrefix)) {
+    bad('stagePrefix and prevPrefix must be different and neither may start with the other')
+  }
+  for (const c of config.postCopy ?? []) {
+    if (typeof c?.name !== 'string' || c.name === '') bad('every post-copy command needs a name')
+    if (!('run' in c && typeof c.run === 'function') && !('command' in c && typeof c.command === 'string')) {
+      bad(`post-copy command ${c.name} needs run or command`)
+    }
+  }
+  if (config.target.db === config.temp.db) bad('the temp database name must differ from the target database name')
+  return { stagePrefix, prevPrefix }
+}
+
+type CleanupContext = { tempClient: MongoClient; targetDb: Db; protectStage: boolean }
+
+// Removes what a manifest lists, and nothing else: no name pattern, no wildcard.
+async function cleanupByManifest(manifest: ManifestData, ctx: CleanupContext): Promise<{ removed: number; kept: string[] }> {
+  let removed = 0
+  const kept: string[] = []
+  for (const entry of [...manifest.entries].reverse()) {
+    try {
+      if (entry.kind === 'path') {
+        if (!isAbsolute(entry.path) || !basename(entry.path).startsWith(SCRATCH_PREFIX)) {
+          kept.push('a scratch path the manifest lists was not removed because it is not one this tool makes')
+          continue
+        }
+        rmSync(entry.path, { recursive: true, force: true })
+        removed++
+      } else if (entry.kind === 'temp-database') {
+        await ctx.tempClient.db(entry.db).dropDatabase()
+        removed++
+      } else if (entry.kind === 'stage-collection') {
+        if (entry.db !== ctx.targetDb.databaseName) {
+          kept.push(`stage collection ${entry.name} is in another database`)
+        } else if (ctx.protectStage) {
+          kept.push(`stage collection ${entry.name} (the swap is not finished)`)
+        } else if (await exists(ctx.targetDb, entry.name)) {
+          await ctx.targetDb.dropCollection(entry.name)
+          removed++
+        }
+      }
+    } catch (error) {
+      kept.push(`${entry.kind} could not be removed (${describeError(error)})`)
+    }
+  }
+  return { removed, kept }
+}
+
+export async function runCopy(config: ScrubCopyConfig, options: RunOptions = {}): Promise<CopyReport> {
+  const log = options.log ?? ((line: string) => console.log(line))
+  const report: CopyReport = {
+    status: 'failed',
+    startedAt: new Date().toISOString(),
+    finishedAt: '',
+    targetTouched: false,
+    checks: [],
+    stageChecks: [],
+    realEmailsKept: 0,
+  }
+  let step = 'start'
+  let tempClient: MongoClient | undefined
+  let targetClient: MongoClient | undefined
+  let manifest: Manifest | undefined
+  let journal: Journal | undefined
+  let tempDbName = ''
+  let protectStage = false
+
+  // Runs a check step. A refusal is recorded as a failed check, so the report shows which one stopped the run.
+  const guarded = async <T>(id: number, name: string, fn: () => Promise<T> | T): Promise<T> => {
+    try {
+      const v = await fn()
+      report.checks.push(checkResult(id, name, {}, []))
+      return v
+    } catch (error) {
+      if (error instanceof CopyRefusedError) report.checks.push(checkResult(id, name, {}, [error.message]))
+      throw error
+    }
+  }
+
+  try {
+    step = 'config'
+    const { stagePrefix, prevPrefix } = validate(config)
+    const payloadConfig: ScrubConfigInput = await config.payloadConfig
+    const scrubOptions = config.scrub ?? {}
+    const flag = scrubOptions.flag
+    const flagName = flag?.name ?? DEFAULT_FLAG_NAME
+    const planOptions: PlanOptions = {
+      ...scrubOptions,
+      personCollections: [...(scrubOptions.personCollections ?? []), ...(flag ? [flag.collection] : [])],
+    }
+
+    step = 'check 1: archive'
+    report.archive = await guarded(1, 'Archive', () => checkArchive(config.source))
+    step = 'check 2: target and temp host'
+    await guarded(2, 'Target allow-list and temp host', () => checkTargetNames(config))
+
+    step = 'check 3: type coverage'
+    const walk = findUntypedFields(payloadConfig, planOptions)
+    const plan = buildPlan(payloadConfig, planOptions)
+    if (walk.untyped.length + walk.stale.length + walk.missingSubject.length + walk.invalidSubject.length > 0) {
+      report.checks.push(
+        checkResult(3, 'Type coverage', { untypedFields: walk.untyped.length }, [
+          `${walk.untyped.length} untyped fields, ${walk.stale.length} stale tags, ${walk.missingSubject.length} person links missing from subject, ${walk.invalidSubject.length} invalid subject entries`,
+        ]),
+      )
+      throw new CopyRefusedError('checks-failed', 'the config has fields the scrub cannot place')
+    }
+
+    step = 'connect'
+    targetClient = new MongoClient(config.target.uri, { serverSelectionTimeoutMS: 15_000 })
+    tempClient = new MongoClient(config.temp.uri, { serverSelectionTimeoutMS: 15_000 })
+    await Promise.all([targetClient.connect(), tempClient.connect()])
+    const targetDb = targetClient.db(config.target.db)
+
+    step = 'check 2: sentinel on the target'
+    await guarded(2, 'Sentinel on the target', () => assertSentinelOnTarget(targetDb, config.sentinel))
+
+    step = 'earlier run'
+    const previous = Manifest.readPrevious(config.stateDir)
+    const previousJournal = Journal.read(config.stateDir)
+    if (previousJournal) {
+      if (previousJournal.data.db !== config.target.db && (previousJournal.unfinished || previousJournal.prevPending)) {
+        throw new CopyRefusedError('unfinished-run', 'an earlier run left a swap journal for another database')
+      }
+      if (previousJournal.unfinished) {
+        log('An earlier run stopped during the swap. Rolling its collections back.')
+        try {
+          await rollbackSwap(targetDb, previousJournal)
+          previousJournal.setPhase('rolled-back')
+        } catch (error) {
+          protectStage = true
+          throw new SwapRollbackError(
+            `the earlier run stopped during the swap and the rollback failed (${describeError(error)}). ${describeStates(previousJournal)}`,
+          )
+        }
+      }
+    }
+    if (previous) {
+      const cleaned = await cleanupByManifest(previous, { tempClient, targetDb, protectStage: false })
+      log(`Cleaned up the earlier run: removed ${cleaned.removed} items.`)
+      if (cleaned.kept.length > 0) throw new CopyRefusedError('unfinished-run', `the earlier run could not be cleaned up fully (${cleaned.kept.length} items kept)`)
+      Manifest.remove(config.stateDir)
+    }
+    const leftPrev = await findPrev(targetDb, prevPrefix)
+    if (leftPrev.length > 0) {
+      throw new CopyRefusedError(
+        'prev-left',
+        `previous copies from an earlier run are still on the target (${leftPrev.join(', ')}). Roll back or drop them by hand, since they may hold the only old copy`,
+      )
+    }
+
+    // From here the run creates things, and the manifest lists each one before it exists.
+    const runId = randomBytes(6).toString('hex')
+    manifest = Manifest.start(config.stateDir, runId)
+    const scratch = join(config.scratchDir ?? tmpdir(), `${SCRATCH_PREFIX}${runId}`)
+    manifest.add({ kind: 'path', path: scratch })
+    mkdirSync(scratch, { recursive: true, mode: 0o700 })
+    tempDbName = config.temp.db ?? `scrub_temp_${runId}`
+    const tempDb = tempClient.db(tempDbName)
+    if ((await tempDb.listCollections({}, { nameOnly: true }).toArray()).length > 0) {
+      throw new CopyRefusedError('temp-not-empty', 'the temp database already holds collections this run did not make')
+    }
+    manifest.add({ kind: 'temp-database', db: tempDbName })
+
+    step = 'restore the archive'
+    log('Restoring the archive into the temp database.')
+    await restoreArchive({
+      scratchDir: scratch,
+      uri: config.temp.uri,
+      archive: config.source.archive,
+      gzip: config.source.gzip,
+      fromDb: config.source.db,
+      toDb: tempDbName,
+    })
+    await guarded(2, 'Sentinel absent from the source', () => assertSentinelAbsentFromSource(tempDb, config.sentinel))
+
+    step = 'read the source'
+    const key = newRunKey()
+    const tempSpace: Space = { db: tempDb, prefix: '' }
+    const sourceCounts: Record<string, number> = {}
+    for (const info of await tempDb.listCollections({}, { nameOnly: false }).toArray()) {
+      if (info.name.startsWith('system.')) continue
+      sourceCounts[info.name] = info.type === 'view' ? 0 : await tempDb.collection(info.name).countDocuments({})
+    }
+    const originals = await collectOriginals(tempSpace, plan, key)
+    const brokenBefore = (await scanLinks(tempSpace, plan)).broken
+
+    step = 'scrub'
+    log('Scrubbing the temp database.')
+    const keptReal = new Map<string, Set<string>>()
+    const engine: ScrubReport = await scrubDatabase({
+      ...scrubOptions,
+      db: tempDb,
+      config: payloadConfig,
+      key,
+      onRecordKeptReal: (collection, id) => {
+        let set = keptReal.get(collection)
+        if (!set) keptReal.set(collection, (set = new Set()))
+        set.add(String(id))
+      },
+    })
+    report.engine = engine
+    report.realEmailsKept = Object.values(engine.collections).reduce((n, c) => n + c.realEmailsKept, 0)
+
+    step = 'checks on the temp copy'
+    const flagInfo = flag ? { collection: flag.collection, name: flagName, maxFlagged: flag.maxFlagged } : undefined
+    const active = activeHashes(originals, keptReal)
+    const temp: CheckResult[] = [
+      await checkCoverage(walk, tempSpace, engine),
+      await checkCounts(tempSpace, sourceCounts, engine),
+      await leakSweep(tempSpace, plan, active, key, keptReal),
+      await checkSecrets(tempSpace, plan),
+      await checkFlags(tempSpace, engine, flagInfo, keptReal),
+      checkLinks(brokenBefore, (await scanLinks(tempSpace, plan)).broken),
+    ]
+
+    // Check 9 needs sizes. The stage copy is about the size of the temp database, and the previous copies about the
+    // size of the target's current collections.
+    const tempStats = await tempDb.command({ dbStats: 1 })
+    const targetStats = await targetDb.command({ dbStats: 1 })
+    const needStage = Number(tempStats.storageSize ?? 0) + Number(tempStats.indexSize ?? 0)
+    const needPrev = Number(targetStats.storageSize ?? 0) + Number(targetStats.indexSize ?? 0)
+    let targetFree: number | undefined
+    if (config.targetFreeBytes) targetFree = Number(await config.targetFreeBytes())
+    else if (typeof targetStats.fsTotalSize === 'number' && typeof targetStats.fsUsedSize === 'number') {
+      targetFree = targetStats.fsTotalSize - targetStats.fsUsedSize
+    }
+    temp.push(checkSpace({ scratchDir: scratch, needScratch: Number(tempStats.dataSize ?? 0), targetFree, needStage, needPrev }))
+    report.checks.push(...temp)
+    const failed = temp.filter((c) => !c.passed)
+    if (failed.length > 0) {
+      throw new CopyRefusedError('checks-failed', `${failed.length} checks failed (${failed.map((c) => c.id).join(', ')}); the target was not touched`)
+    }
+    log(`Checks 1 to 9 passed on the temp copy.`)
+
+    // The stage copy. From the first restore on, the target has stage collections in it.
+    step = 'dump the temp copy'
+    const logical = await listLogical(tempSpace)
+    const archive = join(scratch, 'scrubbed.archive')
+    await dumpDatabase({ scratchDir: scratch, uri: config.temp.uri, db: tempDbName, archive })
+    const existingStage = (await targetDb.listCollections({}, { nameOnly: true }).toArray()).filter((c) => c.name.startsWith(stagePrefix))
+    if (existingStage.length > 0) throw new CopyRefusedError('stage-exists', 'collections with the stage prefix are already on the target and this run did not make them')
+
+    step = 'restore the stage copy'
+    for (const name of logical) manifest.add({ kind: 'stage-collection', db: config.target.db, name: `${stagePrefix}${name}` })
+    const carry = await setAside(targetDb, config.carryOver ?? [], config.sentinel)
+    for (const name of carry.keys()) {
+      if (!logical.includes(name)) manifest.add({ kind: 'stage-collection', db: config.target.db, name: `${stagePrefix}${name}` })
+    }
+    report.targetTouched = true
+    log('Restoring the scrubbed copy into the target under the stage prefix.')
+    await restoreArchive({ scratchDir: scratch, uri: config.target.uri, archive, fromDb: tempDbName, toDb: config.target.db, collectionPrefix: stagePrefix })
+
+    step = 'carry-over'
+    const merged = await mergeCarryOver(targetDb, stagePrefix, carry)
+    const stageSpace: Space = { db: targetDb, prefix: stagePrefix }
+    const carryIds = new Map<string, Set<string>>()
+    for (const [name, docs] of carry) if (docs.length > 0) carryIds.set(name, new Set(docs.map((d) => String(d._id))))
+    const carryReport: NonNullable<CopyReport['carryOver']> = {}
+    for (const [name, c] of merged) carryReport[name] = { added: c.added, replaced: c.replaced }
+    report.carryOver = carryReport
+    const carryLinks = await scanLinks(stageSpace, plan, { only: carryIds })
+    if ([...carryLinks.broken.values()].reduce((a, b) => a + b, 0) > 0) {
+      report.stageChecks.push(checkLinks(new Map(), carryLinks.broken, 10, 'Carry-over documents link to rows that exist'))
+      throw new CopyRefusedError('carry-over', 'a carry-over document links to a row that is no longer in the copy')
+    }
+
+    step = 'check 10: the stage copy'
+    const adjust = new Map([...merged].map(([n, c]) => [n, { added: c.added, removed: c.replaced }]))
+    const skip = new Map<string, Set<string>>()
+    for (const m of [keptReal, carryIds]) for (const [n, ids] of m) skip.set(n, new Set([...(skip.get(n) ?? []), ...ids]))
+    const stage: CheckResult[] = [
+      await checkCounts(stageSpace, sourceCounts, engine, adjust, 10, 'Stage copy: document counts'),
+      await leakSweep(stageSpace, plan, active, key, skip),
+      await checkSecrets(stageSpace, plan, 10, 'Stage copy: no secrets'),
+      await checkFlags(stageSpace, engine, flagInfo, keptReal, carryIds.get(flag?.collection ?? '') ?? new Set()),
+      checkLinks(brokenBefore, (await scanLinks(stageSpace, plan)).broken, 10, 'Stage copy: no new broken links'),
+    ]
+    for (const c of stage) c.id = 10
+    report.stageChecks.push(...stage)
+    const stageFailed = stage.filter((c) => !c.passed)
+    if (stageFailed.length > 0) throw new CopyRefusedError('checks-failed', `${stageFailed.length} checks failed on the stage copy; the live collections were not touched`)
+    log('The stage copy passed the same checks.')
+
+    step = 'maintenance mode'
+    if ((await config.isMaintenanceOn()) !== true) {
+      throw new CopyRefusedError('maintenance-off', 'maintenance mode is off, so the swap will not start. The live collections were not touched')
+    }
+    const nowPrev = await findPrev(targetDb, prevPrefix)
+    if (nowPrev.length > 0) throw new CopyRefusedError('prev-left', `previous copies appeared on the target (${nowPrev.join(', ')})`)
+
+    step = 'swap'
+    const stageNames = (await targetDb.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name).filter((n) => n.startsWith(stagePrefix)).sort()
+    const entries = []
+    for (const stageName of stageNames) {
+      const name = stageName.slice(stagePrefix.length)
+      entries.push({ name, stage: stageName, prev: `${prevPrefix}${name}`, hadLive: await exists(targetDb, name) })
+    }
+    journal = Journal.start(config.stateDir, config.target.db, entries)
+    log(`Swapping ${entries.length} collections.`)
+    try {
+      await performSwap(targetDb, journal, options.swapHooks)
+    } catch (error) {
+      if (error instanceof SwapRollbackError) protectStage = true
+      else if ((error as { name?: string }).name === 'SimulatedKill') protectStage = true
+      throw error
+    }
+    const swapped = new Set(entries.map((e) => e.name))
+    const others = (await targetDb.listCollections({}, { nameOnly: true }).toArray()).filter(
+      (c) => !c.name.startsWith('system.') && !swapped.has(c.name) && !c.name.startsWith(prevPrefix) && !c.name.startsWith(stagePrefix),
+    )
+    report.swap = {
+      db: config.target.db,
+      state: 'swapped',
+      collections: journal.data.collections.map((c) => ({ name: c.name, prev: c.hadLive ? c.prev : null, state: c.state })),
+      prevDropped: false,
+      leftInPlace: others.length,
+    }
+
+    step = 'post-copy commands'
+    report.postCopy = []
+    for (const cmd of config.postCopy ?? []) {
+      try {
+        if ('run' in cmd) await cmd.run()
+        else await runCommand(cmd.command, cmd.args ?? [])
+        report.postCopy.push({ name: cmd.name, ok: true })
+      } catch (error) {
+        report.postCopy.push({ name: cmd.name, ok: false })
+        throw new CopyFailedError(`the post-copy command ${cmd.name} failed (${describeError(error)}). The previous copies stay on the target`)
+      }
+    }
+    step = 'drop the previous copies'
+    await dropPrevCollections(targetDb, journal)
+    report.swap.state = 'complete'
+    report.swap.prevDropped = true
+    report.status = 'passed'
+    delete report.stoppedAt
+    log('The copy is done. The previous copies were dropped.')
+  } catch (error) {
+    report.status = error instanceof CopyRefusedError ? 'refused' : 'failed'
+    report.stoppedAt = step
+    report.reason = describeError(error)
+    log(`Stopped at ${step}: ${report.reason}`)
+    if (journal && !report.swap) {
+      report.swap = {
+        db: config.target.db,
+        state: journal.data.phase === 'swapped' ? 'swapped' : journal.unfinished ? 'unfinished' : 'rolled-back',
+        collections: journal.data.collections.map((c) => ({ name: c.name, prev: c.hadLive ? c.prev : null, state: c.state })),
+        prevDropped: false,
+        leftInPlace: 0,
+      }
+    } else if (journal && report.swap) {
+      report.swap.state = 'swapped'
+    }
+  } finally {
+    if (manifest && tempClient && targetClient) {
+      const protect = protectStage || (journal?.unfinished ?? false)
+      const cleaned = await cleanupByManifest(manifest.data, { tempClient, targetDb: targetClient.db(config.target.db), protectStage: protect })
+      report.cleanup = cleaned
+      if (cleaned.kept.length === 0) Manifest.remove(config.stateDir)
+    }
+    await Promise.allSettled([tempClient?.close(), targetClient?.close()])
+    report.finishedAt = new Date().toISOString()
+    try {
+      const where = writeReport(config.reportDir ?? join(config.stateDir, 'report'), report)
+      log(`Report: ${where.md}`)
+    } catch {
+      log('The report could not be written.')
+    }
+  }
+  return report
+}
