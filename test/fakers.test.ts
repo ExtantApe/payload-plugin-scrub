@@ -16,6 +16,7 @@ import {
   newRunKey,
   scrubText,
 } from '../src/index.js'
+import { MADE_UP_CITIES, REAL_CITIES } from '../src/fakers/words.js'
 
 const keyA = Buffer.alloc(32, 1)
 const keyB = Buffer.alloc(32, 2)
@@ -114,6 +115,41 @@ describe('fakers', () => {
     const out = fakeStreetAddress(keyA, '12 Real Street')
     expect(out).toMatchObject({ line1: expect.stringMatching(/^\d+ \S+ \S+$/), city: expect.any(String) })
     expect(JSON.stringify(out)).not.toContain('Real')
+  })
+
+  it('takes the city from the real list by default', () => {
+    for (let i = 0; i < 200; i++) {
+      const out = fakeStreetAddress(keyA, `${i} Real Street`)
+      expect(REAL_CITIES as readonly string[]).toContain((out as { city: string }).city)
+    }
+  })
+
+  it('takes the city from the made-up list when asked, and never from the real list', () => {
+    const real = new Set(REAL_CITIES.map((c) => c.toLowerCase()))
+    for (const name of MADE_UP_CITIES) expect(real.has(name.toLowerCase())).toBe(false)
+    const seen = new Set<string>()
+    for (let i = 0; i < 400; i++) {
+      const { city } = fakeStreetAddress(keyA, `${i} Real Street`, 'made-up') as { city: string }
+      expect(MADE_UP_CITIES as readonly string[]).toContain(city)
+      expect(real.has(city.toLowerCase())).toBe(false)
+      seen.add(city)
+    }
+    expect(seen.size).toBeGreaterThan(8)
+  })
+
+  it('gives the same city for the same input and setting, and the setting leaves the street line alone', () => {
+    expect(fakeStreetAddress(keyA, '1 A St', 'made-up')).toEqual(fakeStreetAddress(keyA, '1 A St', 'made-up'))
+    const real = fakeStreetAddress(keyA, '1 A St') as { line1: string }
+    const made = fakeStreetAddress(keyA, '1 A St', 'made-up') as { line1: string }
+    expect(real.line1).toBe(made.line1)
+  })
+
+  it('refuses a city setting it does not know', () => {
+    expect(() => fakeStreetAddress(keyA, '1 A St', 'fake' as never)).toThrow(ScrubConfigError)
+  })
+
+  it('keeps an empty street address empty under either city setting', () => {
+    expect(fakeStreetAddress(keyA, '', 'made-up')).toBe('')
   })
 
   it('fakes a personal URL on the invalid domain', () => {

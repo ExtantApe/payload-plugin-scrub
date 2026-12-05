@@ -25,7 +25,7 @@ Rules: **keep** (value stays), **fake** (replaced by a keyed, consistent fake), 
 | `person-name` | fake: first and last name from word lists | The same input gives the same name. Also typed signatures. |
 | `org-name` | fake | Companies, labs, organizations. |
 | `phone` | fake: `+1 NXX 555 01xx x12345` pattern, with the area code (one of 48 US geographic codes from a fixed list; the number is always 555-0100 to 555-0199) and the 5-digit extension taken from the keyed hash | |
-| `street-address` | fake lines and city | Region and country stay. |
+| `street-address` | fake lines and city | Region and country stay. The city is a real US city by default, or a made-up one with `cityNames: 'made-up'`. |
 | `postal-code` | coarse: first 3 characters | The length is a plugin setting from 1 to 3, and a shorter code keeps less. |
 | `geo-point` | coarse: 1 decimal place | Payload `point` fields and latitude and longitude number pairs. About 11 km. |
 | `birth-date` | coarse: the real month and year stay, the day is made up (owner, 2026-12-03) | Reachable only by a tag. The made-up day comes from the keyed hash, so it is stable inside one run and always a valid day for that month. |

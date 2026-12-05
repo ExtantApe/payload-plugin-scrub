@@ -1,6 +1,6 @@
-import { ScrubConfigError } from '../types.js'
+import { CITY_NAMES, type CityNames, DEFAULT_CITY_NAMES, ScrubConfigError } from '../types.js'
 import { type RunKey, assertKey, keyedHash, pick } from './seed.js'
-import { CITIES, FIRST_NAMES, LAST_NAMES, ORG_SUFFIXES, ORG_WORDS, STREET_SUFFIXES, STREET_WORDS } from './words.js'
+import { FIRST_NAMES, LAST_NAMES, MADE_UP_CITIES, ORG_SUFFIXES, REAL_CITIES, ORG_WORDS, STREET_SUFFIXES, STREET_WORDS } from './words.js'
 
 export { type RunKey, newRunKey, normalize, keyedHash } from './seed.js'
 
@@ -58,14 +58,25 @@ export function fakePhone(key: RunKey, value: string): string {
 
 export type FakeStreetAddress = { line1: string; city: string }
 
-/** Street line and city. Region and country are not touched by this faker. */
-export function fakeStreetAddress(key: RunKey, value: string): FakeStreetAddress | '' {
+/**
+ * Street line and city. Region and country are not touched by this faker. The city comes from a list of
+ * real US cities by default, or from made-up names when `cityNames` is `made-up`. A real name can match a
+ * real place by chance.
+ */
+export function fakeStreetAddress(
+  key: RunKey,
+  value: string,
+  cityNames: CityNames = DEFAULT_CITY_NAMES,
+): FakeStreetAddress | '' {
+  if (!(CITY_NAMES as readonly string[]).includes(cityNames)) {
+    throw new ScrubConfigError(`cityNames must be one of ${CITY_NAMES.join(', ')}`)
+  }
   if (str('street-address', value).trim() === '') return ''
   const h = keyedHash(key, 'street-address', value)
   const number = 1 + (h.readUInt16BE(0) % 998)
   return {
     line1: `${number} ${pick(h, 1, STREET_WORDS)} ${pick(h, 2, STREET_SUFFIXES)}`,
-    city: pick(h, 3, CITIES),
+    city: pick(h, 3, cityNames === 'made-up' ? MADE_UP_CITIES : REAL_CITIES),
   }
 }
 
