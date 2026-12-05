@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { type ChildProcess, execFile } from 'node:child_process'
+import { chmodSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CopyFailedError } from './errors.js'
 
@@ -7,14 +7,23 @@ import { CopyFailedError } from './errors.js'
 // document values, so it is never echoed, kept or put in an error. The connection string goes in a config file in the
 // run's scratch folder (mode 0600), so it is not on the command line where other users can read it.
 
+// The tools this process started and that are still running, so a stop signal can end them.
+const running = new Set<ChildProcess>()
+
+export function killRunningTools(): void {
+  for (const child of running) child.kill('SIGKILL')
+}
+
 function run(program: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = execFile(program, args, { maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error) => {
+      running.delete(child)
       if (!error) return resolve()
       const code = (error as { code?: unknown }).code
       if (code === 'ENOENT') return reject(new CopyFailedError(`${program} was not found on PATH`))
       reject(new CopyFailedError(`${program} failed (${typeof code === 'number' ? `exit ${code}` : 'it did not finish'})`))
     })
+    running.add(child)
     child.stdout?.resume()
     child.stderr?.resume()
   })
@@ -46,6 +55,8 @@ export async function restoreArchive(options: RestoreOptions): Promise<void> {
     `--archive=${options.archive}`,
     '--quiet',
     `--nsInclude=${options.fromDb}.*`,
+    // The server's own system collections (system.js, system.views and the rest) are not copied.
+    `--nsExclude=${options.fromDb}.system.*`,
     `--nsFrom=${options.fromDb}.$col$`,
     `--nsTo=${options.toDb}.${options.collectionPrefix ?? ''}$col$`,
   ]
@@ -55,7 +66,10 @@ export async function restoreArchive(options: RestoreOptions): Promise<void> {
 
 export async function dumpDatabase(options: { scratchDir: string; uri: string; db: string; archive: string }): Promise<void> {
   const config = configFile(options.scratchDir, 'dump.yml', options.uri)
+  // The archive holds the scrubbed copy and nothing else reads it, so only this user may.
+  writeFileSync(options.archive, '', { mode: 0o600 })
   await run('mongodump', [`--config=${config}`, `--db=${options.db}`, `--archive=${options.archive}`, '--quiet'])
+  chmodSync(options.archive, 0o600)
 }
 
 export async function runCommand(command: string, args: string[] = []): Promise<void> {

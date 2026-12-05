@@ -193,7 +193,8 @@ export async function checkFlags(
 export function checkSpace(args: {
   scratchDir: string
   needScratch: number
-  targetFree: number | undefined
+  // Anything but a finite number of bytes, zero or more, fails the check.
+  targetFree: unknown
   needStage: number
   needPrev: number
 }): CheckResult {
@@ -202,18 +203,25 @@ export function checkSpace(args: {
   try {
     const s = statfsSync(args.scratchDir)
     runnerFree = Number(s.bavail) * Number(s.bsize)
+    if (!Number.isFinite(runnerFree)) {
+      runnerFree = -1
+      problems.push('the free space on the runner cannot be read')
+    }
   } catch {
     problems.push('the free space on the runner cannot be read')
   }
   if (runnerFree >= 0 && runnerFree < args.needScratch) problems.push('the runner has too little free space for the stage dump')
-  if (args.targetFree === undefined) problems.push('the free space on the target cannot be read; supply targetFreeBytes')
-  else if (args.targetFree < args.needStage + args.needPrev) problems.push('the target has too little free space for the stage copy and the previous copies')
+  const free = typeof args.targetFree === 'number' && Number.isFinite(args.targetFree) && args.targetFree >= 0 ? args.targetFree : undefined
+  const needs = [args.needScratch, args.needStage, args.needPrev]
+  if (!needs.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0)) problems.push('the size of the copy cannot be read')
+  if (free === undefined) problems.push('the free space on the target is not a number of bytes; supply targetFreeBytes')
+  else if (free < args.needStage + args.needPrev) problems.push('the target has too little free space for the stage copy and the previous copies')
   return checkResult(
     9,
     'Free space',
     {
       runnerFreeMB: Math.max(0, Math.floor(runnerFree / 1e6)),
-      targetFreeMB: args.targetFree === undefined ? -1 : Math.floor(args.targetFree / 1e6),
+      targetFreeMB: free === undefined ? -1 : Math.floor(free / 1e6),
       needStageMB: Math.ceil(args.needStage / 1e6),
       needPrevMB: Math.ceil(args.needPrev / 1e6),
     },

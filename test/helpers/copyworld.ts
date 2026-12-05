@@ -2,11 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ObjectId } from 'mongodb'
-import type { ScrubConfigInput, ScrubCopyConfig } from '../../src/index.js'
-import { scrubTag } from '../../src/index.js'
-import { uriHosts } from '../../src/pipeline/hosts.js'
+import type { ScrubCopyConfig } from '../../src/index.js'
 import { dumpDatabase } from '../../src/pipeline/tools.js'
-import { SUBJECT, makeConfig } from './fixtures.js'
+import { buildCopyConfig } from './copyconfig.js'
 import type { TestMongo } from './mongo.js'
 
 // A made-up site for the copy tests. Source data goes into the first server and is dumped to an archive. The target
@@ -17,25 +15,6 @@ export const ids = {
   plain: new ObjectId(),
   loose1: new ObjectId(),
   loose2: new ObjectId(),
-}
-
-export function copyConfigInput(): ScrubConfigInput {
-  const base = makeConfig()
-  return {
-    ...base,
-    collections: [
-      ...base.collections,
-      {
-        slug: 'audit',
-        fields: [
-          { name: 'person', type: 'relationship', relationTo: 'people' },
-          { name: 'flagged', type: 'checkbox' },
-          { name: 'by', type: 'text', custom: scrubTag('person-name') },
-          { name: 'at', type: 'date', custom: scrubTag('label') },
-        ],
-      },
-    ],
-  }
 }
 
 function person(_id: ObjectId, who: string, over: Record<string, unknown> = {}) {
@@ -159,34 +138,18 @@ export class Worlds {
     for (const [c, docs] of Object.entries(options.extraTarget ?? {})) await target.collection(c).insertMany(docs)
 
     const calls: string[] = []
-    const config: ScrubCopyConfig = {
-      payloadConfig: copyConfigInput(),
-      scrub: {
-        subject: { ...SUBJECT, audit: ['person'] },
-        dropCollections: ['hooks'],
-        flag: {
-          collection: 'people',
-          isEligible: (doc) => typeof doc.birthYear === 'number' && doc.birthYear <= 2000,
-          maxFlagged: 5,
-          latestFlagChanges: async (args) => {
-            calls.push(`flag:${Object.keys(args).sort().join(',')}`)
-            const rows = await args.db.collection('audit').find({}).sort({ at: 1 }).toArray()
-            return new Map(rows.map((r) => [String(r.person), { at: r.at as Date, by: r.by, flagged: r.flagged as boolean }]))
-          },
-        },
-      },
-      source: { archive, db: names.src, host: 'source.example:27017', maxAgeHours: 24 },
-      temp: { uri: this.mongo.uri, db: names.temp },
-      target: { uri: second.uri, db: names.target, allowedDbs: [names.target], allowedHosts: uriHosts(second.uri) },
-      sentinel: { collection: 'scrub_sentinel', id: 'sentinel-1' },
-      carryOver: options.carryOver ?? [{ collection: 'people', filter: { carry: true } }],
-      postCopy: options.postCopy,
-      isMaintenanceOn: options.isMaintenanceOn ?? (() => true),
+    const config = buildCopyConfig({
+      archive,
+      names,
+      tempUri: this.mongo.uri,
+      targetUri: second.uri,
       stateDir,
-      reportDir: join(dir, 'report'),
-      scratchDir: dir,
-      targetFreeBytes: () => 10 ** 12,
-    }
+      dir,
+      calls,
+      carryOver: options.carryOver,
+      postCopy: options.postCopy,
+      isMaintenanceOn: options.isMaintenanceOn,
+    })
     return { dir, archive, stateDir, names, config, carryIds, calls }
   }
 

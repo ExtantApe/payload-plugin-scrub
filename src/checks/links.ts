@@ -117,3 +117,30 @@ export function checkLinks(before: BrokenLinks, after: BrokenLinks, id = 8, name
   const total = (m: BrokenLinks) => [...m.values()].reduce((a, b) => a + b, 0)
   return checkResult(id, name, { brokenBefore: total(before), brokenAfter: total(after), newlyBroken }, problems)
 }
+
+// Counts the links in the stage copy that point at one of the given rows. `rows` maps a collection name to the ids of
+// rows that were removed. `skip` leaves out the documents that replaced them.
+export async function countLinksTo(
+  space: Space,
+  plan: Plan,
+  rows: Map<string, Set<string>>,
+  skip: Map<string, Set<string>> = new Map(),
+): Promise<number> {
+  const slugToName = mongoNameOf(plan)
+  let found = 0
+  for (const name of await listLogical(space)) {
+    const skipIds = skip.get(name)
+    for await (const doc of space.db.collection(stored(space, name)).find({})) {
+      if (skipIds?.has(idKey(doc._id))) continue
+      const where = planFor(plan, name, doc)
+      if (!where) continue
+      walkLevel(where.level, where.root, (leaf, value) => {
+        if (!leaf.relationTo) return
+        for (const ref of linkRefs(value, leaf.relationTo, slugToName)) {
+          if (ref.names.some((n) => rows.get(n)?.has(ref.id))) found++
+        }
+      })
+    }
+  }
+  return found
+}

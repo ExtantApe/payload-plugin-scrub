@@ -35,7 +35,7 @@ export type CopyReport = {
     leftInPlace: number
   }
   postCopy?: Array<{ name: string; ok: boolean }>
-  cleanup?: { removed: number; kept: string[] }
+  cleanup?: { removed: number; kept: string[]; ignored?: string[] }
 }
 
 export function writeReport(dir: string, report: CopyReport): { json: string; md: string } {
@@ -120,6 +120,7 @@ export function renderMarkdown(r: CopyReport): string {
   if (r.cleanup) {
     out.push('## Clean-up', '', `- Removed ${r.cleanup.removed} items listed in the manifest.`)
     for (const k of r.cleanup.kept) out.push(`- Kept: ${k}.`)
+    for (const k of r.cleanup.ignored ?? []) out.push(`- Ignored: ${k}.`)
     out.push('')
   }
   return out.join('\n')

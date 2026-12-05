@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 // The manifest and the swap journal. Both are small JSON files in the host's state folder, written whole and renamed
 // into place after every change, so a killed run leaves a readable file. They hold names and paths, never values.
@@ -11,10 +11,28 @@ export type ManifestEntry =
 
 export type ManifestData = { version: 1; runId: string; startedAt: string; entries: ManifestEntry[] }
 
+// Writes the whole file to a temporary name, flushes it to disk, renames it into place, and then flushes the folder, so
+// a change that returned is still there after a kill or a power cut.
 function writeAtomic(file: string, data: unknown): void {
   const tmp = `${file}.tmp`
-  writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 })
+  const fd = openSync(tmp, 'w', 0o600)
+  try {
+    writeSync(fd, JSON.stringify(data, null, 2))
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
   renameSync(tmp, file)
+  try {
+    const dir = openSync(dirname(file), 'r')
+    try {
+      fsyncSync(dir)
+    } finally {
+      closeSync(dir)
+    }
+  } catch {
+    // Some systems cannot flush a folder. The file itself is already flushed.
+  }
 }
 
 function readJson(file: string): unknown {
@@ -60,7 +78,10 @@ export class Manifest {
   }
 }
 
-export type SwapState = 'untouched' | 'old-moved' | 'new-in-place' | 'done'
+// `moving` is written before the first rename of a collection, so a run killed between a rename and the next journal
+// write still reads as unfinished. For a collection in any state but `untouched`, the rollback looks at the live,
+// stage and prev names in the database, whichever of the two renames happened.
+export type SwapState = 'untouched' | 'moving' | 'old-moved' | 'new-in-place' | 'done'
 
 export type JournalEntry = {
   // The live collection name on the target.

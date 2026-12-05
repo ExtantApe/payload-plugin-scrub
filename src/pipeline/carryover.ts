@@ -25,7 +25,7 @@ export async function setAside(target: Db, carryOver: readonly CarryOver[], sent
   return out
 }
 
-export type MergeCounts = { added: number; replaced: number }
+export type MergeCounts = { added: number; replaced: number; replacedIds: unknown[] }
 
 function valueAt(doc: Document, path: string): unknown {
   let v: unknown = doc
@@ -51,16 +51,23 @@ export async function mergeCarryOver(target: Db, stagePrefix: string, docs: Carr
     } catch {
       // The stage collection does not exist yet, so it has no indexes.
     }
-    const counts: MergeCounts = { added: 0, replaced: 0 }
+    const counts: MergeCounts = { added: 0, replaced: 0, replacedIds: [] }
+    // Removes the scrubbed rows a filter matches, and remembers their ids.
+    const remove = async (filter: Document): Promise<void> => {
+      const ids = (await stage.find(filter, { projection: { _id: 1 } }).toArray()).map((d) => d._id)
+      if (ids.length === 0) return
+      counts.replaced += (await stage.deleteMany({ _id: { $in: ids } })).deletedCount
+      counts.replacedIds.push(...ids)
+    }
     for (const doc of list) {
-      counts.replaced += (await stage.deleteMany({ _id: doc._id })).deletedCount
+      await remove({ _id: doc._id })
       for (const keys of unique) {
         const values = keys.map((k) => valueAt(doc, k))
         // A document that lacks one of the keys cannot clash by value.
         if (values.some((v) => v === undefined || v === null)) continue
         const filter: Document = { _id: { $ne: doc._id } }
         keys.forEach((k, i) => (filter[k] = values[i]))
-        counts.replaced += (await stage.deleteMany(filter)).deletedCount
+        await remove(filter)
       }
       await stage.insertOne(doc)
       counts.added++

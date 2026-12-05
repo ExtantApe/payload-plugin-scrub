@@ -324,7 +324,8 @@ describe.skipIf(!docker)('the copy pipeline', () => {
     if (!worlds) return ctx.skip()
     const w = await make()
     // What a killed run leaves: a manifest that lists a temp database, a stage collection and a scratch folder.
-    const leftTemp = `leftover_${w.names.temp}`
+    // The earlier run's temp database is named for its run id, as this tool names it.
+    const leftTemp = 'scrub_temp_old'
     const leftScratch = join(w.dir, 'payload-scrub-leftover')
     const m = Manifest.start(w.stateDir, 'old')
     m.add({ kind: 'path', path: leftScratch })

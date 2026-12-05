@@ -8,7 +8,8 @@ import { checkCounts, checkFlags, checkSecrets, checkSpace } from '../src/checks
 import { checkLinks, scanLinks } from '../src/checks/links.js'
 import { activeHashes, collectOriginals, leakSweep } from '../src/checks/sweep.js'
 import { restoreArchive, toolsAvailable } from '../src/pipeline/tools.js'
-import { Worlds, copyConfigInput, ids } from './helpers/copyworld.js'
+import { copyConfigInput } from './helpers/copyconfig.js'
+import { Worlds, ids } from './helpers/copyworld.js'
 import { type TestMongo, dockerAvailable, startMongo } from './helpers/mongo.js'
 
 // Each check is shown to fail on the thing it is for. These need Docker and the mongo database tools, like the

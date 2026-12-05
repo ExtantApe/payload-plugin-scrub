@@ -14,7 +14,13 @@ export class SimulatedKill extends Error {
   }
 }
 
+export type RenameKind = 'old' | 'new'
+
+// Seams for tests. `beforeRename` runs after the intent is on disk and before the rename. `afterRename` runs straight
+// after the rename and before the journal is written, which is the moment a kill is hardest on the journal.
 export type SwapHooks = {
+  beforeRename?: (collection: string, kind: RenameKind) => Promise<void> | void
+  afterRename?: (collection: string, kind: RenameKind) => Promise<void> | void
   afterStep?: (collection: string, state: SwapState) => Promise<void> | void
 }
 
@@ -31,10 +37,18 @@ export async function findPrev(db: Db, prevPrefix: string): Promise<string[]> {
 export async function performSwap(db: Db, journal: Journal, hooks: SwapHooks = {}): Promise<void> {
   try {
     for (const entry of journal.data.collections) {
-      if (entry.hadLive) await db.renameCollection(entry.name, entry.prev, { dropTarget: false })
+      // The intent goes to disk before the first rename of this collection.
+      journal.setState(entry.name, 'moving')
+      if (entry.hadLive) {
+        await hooks.beforeRename?.(entry.name, 'old')
+        await db.renameCollection(entry.name, entry.prev, { dropTarget: false })
+        await hooks.afterRename?.(entry.name, 'old')
+      }
       journal.setState(entry.name, 'old-moved')
       await hooks.afterStep?.(entry.name, 'old-moved')
+      await hooks.beforeRename?.(entry.name, 'new')
       await db.renameCollection(entry.stage, entry.name, { dropTarget: false })
+      await hooks.afterRename?.(entry.name, 'new')
       journal.setState(entry.name, 'new-in-place')
       await hooks.afterStep?.(entry.name, 'new-in-place')
     }

@@ -3,7 +3,7 @@ import { isAbsolute } from 'node:path'
 import type { Db } from 'mongodb'
 import type { ScrubCopyConfig } from './config.js'
 import { CopyRefusedError } from './errors.js'
-import { hostsOverlap, isLoopbackHost, normalizeHost, uriHosts } from './hosts.js'
+import { helloHosts, hostsOverlap, isLoopbackHost, normalizeHost, uriHosts, uriReachesElsewhere } from './hosts.js'
 
 // Check 1 and check 2: the archive, the target and the temp host. Every function here throws `CopyRefusedError`
 // before anything has been created, and none of them prints a connection string.
@@ -53,6 +53,8 @@ export function checkTargetNames(config: Pick<ScrubCopyConfig, 'source' | 'targe
   if (target.db === source.db && (sourceHosts.length === 0 || hostsOverlap(targetHosts, sourceHosts))) {
     throw new CopyRefusedError('target-is-source', 'the target is the source')
   }
+  const reach = uriReachesElsewhere(temp.uri)
+  if (reach) throw new CopyRefusedError('temp-host', `the temp host cannot be checked as loopback: ${reach}`)
   const tempHosts = uriHosts(temp.uri)
   if (tempHosts.length === 0 || !tempHosts.every(isLoopbackHost)) {
     throw new CopyRefusedError('temp-host', 'the temp host is not on this machine (loopback only)')
@@ -80,4 +82,31 @@ export async function assertSentinelAbsentFromSource(tempDb: Db, sentinel: Scrub
   const filter = sentinelFilter(sentinel)
   const found = await tempDb.collection(sentinel.collection).countDocuments(filter as never, { limit: 1 })
   if (found > 0) throw new CopyRefusedError('sentinel', 'the sentinel document is in the source archive')
+}
+
+// Check 2, the part that needs the temp server: the members it reports must all be on this machine. A single host
+// can still be a member of a set that lists hosts elsewhere, and the driver follows that list.
+export function assertTempServerLoopback(hello: Record<string, unknown>): void {
+  const members = helloHosts(hello)
+  if (!members.every(isLoopbackHost)) {
+    throw new CopyRefusedError('temp-host', 'the temp server reports members that are not on this machine (loopback only)')
+  }
+}
+
+// The server's own system collections are not data this tool copies. They are left out of the restore, and this makes
+// sure none is in the temp database before the scrubbed copy is dumped. A collection that cannot be dropped stops the run.
+export async function removeSystemCollections(tempDb: Db): Promise<number> {
+  let removed = 0
+  for (const info of await tempDb.listCollections({}, { nameOnly: true }).toArray()) {
+    if (!info.name.startsWith('system.')) continue
+    try {
+      await tempDb.dropCollection(info.name)
+      removed++
+    } catch {
+      throw new CopyRefusedError('checks-failed', 'the temp database holds a system collection that cannot be removed')
+    }
+  }
+  const left = (await tempDb.listCollections({}, { nameOnly: true }).toArray()).filter((c) => c.name.startsWith('system.'))
+  if (left.length > 0) throw new CopyRefusedError('checks-failed', 'the temp database holds a system collection that cannot be removed')
+  return removed
 }

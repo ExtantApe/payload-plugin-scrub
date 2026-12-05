@@ -53,3 +53,52 @@ export function hostsOverlap(a: readonly string[], b: readonly string[]): boolea
   const set = new Set(a)
   return b.some((h) => set.has(h))
 }
+
+// The query options of a connection string, with the names in lower case. Values are kept as written.
+export function uriOptions(uri: string): Map<string, string> {
+  const out = new Map<string, string>()
+  const q = uri.indexOf('?')
+  if (q === -1) return out
+  for (const pair of uri.slice(q + 1).split('&')) {
+    if (pair === '') continue
+    const eq = pair.indexOf('=')
+    const key = (eq === -1 ? pair : pair.slice(0, eq)).toLowerCase()
+    out.set(key, eq === -1 ? '' : pair.slice(eq + 1))
+  }
+  return out
+}
+
+export function isSrvUri(uri: string): boolean {
+  return /^mongodb\+srv:\/\//i.test(uri.trim())
+}
+
+// What makes a connection string reach beyond the host it names: a DNS lookup that supplies hosts, a proxy, a replica
+// set name (the driver then connects to whichever members the set lists), or several hosts that are not pinned with
+// directConnection. Returns a plain reason, or undefined when the string stays on the host it names.
+export function uriReachesElsewhere(uri: string): string | undefined {
+  if (isSrvUri(uri)) return 'it uses a mongodb+srv address, which looks the hosts up in DNS'
+  const options = uriOptions(uri)
+  for (const key of ['proxyhost', 'proxyport', 'proxyusername', 'proxypassword']) {
+    if (options.has(key)) return 'it names a proxy'
+  }
+  if (options.has('replicaset')) return 'it names a replica set, so the driver would connect to the members the set lists'
+  if (options.get('loadbalanced')?.toLowerCase() === 'true') return 'it uses a load balancer'
+  if (uriHosts(uri).length > 1 && options.get('directconnection')?.toLowerCase() !== 'true') {
+    return 'it lists several hosts without directConnection=true, so the driver would discover more'
+  }
+  return undefined
+}
+
+// The members a server says it belongs to, from its hello answer. Every one must be on this machine.
+export function helloHosts(hello: Record<string, unknown>): string[] {
+  const out: string[] = []
+  for (const key of ['hosts', 'passives', 'arbiters']) {
+    const v = hello[key]
+    if (Array.isArray(v)) for (const h of v) out.push(String(h))
+  }
+  for (const key of ['primary', 'me']) {
+    const v = hello[key]
+    if (typeof v === 'string' && v !== '') out.push(v)
+  }
+  return out.map((h) => normalizeHost(h))
+}
