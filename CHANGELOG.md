@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (2026-12-05)
+
+- **Security release: no. Host action: none.** First release. The package was private until now.
+- **What it does.** Copies a production MongoDB database into a test one with personal data replaced by consistent fake values, keeps flagged test accounts as they are, and stops on any field the map does not cover. See the README for the limits: links, uploads, relationships and blocks lose their targets in the copy.
+- **Release workflow.** Adds `.github/workflows/release.yml`, the same one the other `@extantape` plugins use. The first version is published by hand; later tags publish through it.
 
 - **Review fixes for the engine (fourth pass).** Rich text keeps a structure number only on a Lexical node type that owns that key, and only inside the range Lexical writes (a list item `value` or list `start` up to 9999, `format` up to 1023, `indent` up to 64, `version` up to 20). A number on any other node, under a key the node does not own, or out of range becomes 0, and so does every number inside a block's `fields`. Every collection is checked for a bad `_id` before anything is written or dropped, so a bad id in a later collection leaves the database as it was. An `_id` that is not a number or an ObjectId (text, binary, object, date) stops the run. The README now says the end count covers only the collection being scrubbed, and notes that rich text links and blocks lose `relationTo`, `blockType` and block `id` in the copy. Tested: a phone-like list item value, a made-up node type, an untyped node, an out-of-range format, a key on the wrong node type, the real Lexical structure numbers kept, block fields named `value`, `start` and `indent`, a text `_id`, binary, object and date `_id`s, and nothing written when a later collection has a text `_id`. 180 tests pass. Not tested: an insert into a finished collection.
 
