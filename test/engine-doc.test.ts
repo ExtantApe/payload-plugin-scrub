@@ -226,7 +226,7 @@ describe('scrubbing one document', () => {
       { name: 'raw', type: 'json', custom: scrubTag('json') },
     ])
     const out = scrubDocument(t.level, { _id: 1, cfg: { a: ['Zed', 2, null, true], b: { c: 'Zed' } }, raw: { k: 'Zed' } }, ctxOf())
-    expect(out).toEqual({ _id: 1, cfg: { a: ['Scrubbed text.', 2, null, true], b: { c: 'Scrubbed text.' } } })
+    expect(out).toEqual({ _id: 1, cfg: { a: ['Scrubbed text.', 0, null, true], b: { c: 'Scrubbed text.' } } })
   })
 
   it('drops a value whose shape does not fit its rule and counts it, instead of copying it', () => {
@@ -324,5 +324,25 @@ describe('scrubbing one document', () => {
       expect(scrubVersionDocument(target('people').level, { _id: 1, version: 'Zed' }, ctx)).toEqual({ _id: 1 })
       expect(ctx.counts.unexpectedShapeDropped).toBe(1)
     })
+  })
+
+  it('scrubs numbers and handle-like strings in a json-structure field, and keeps the structure words', () => {
+    const t = miniPlan([{ name: 'cfg', type: 'json', custom: scrubTag('json-structure') }])
+    const out = scrubDocument(
+      t.level,
+      { _id: 1, cfg: { age: 41, phone: 2025550123, lat: 51.5, tag: 'alicesmith2017', type: 'carol99', style: 'kid_42', mode: 'normal', version: 1, listType: 'bullet' } },
+      ctxOf(),
+    ).cfg as Record<string, unknown>
+    expect(out.age).toBe(0)
+    expect(out.phone).toBe(0)
+    expect(out.lat).toBe(0)
+    expect(JSON.stringify(out)).not.toMatch(/alicesmith2017|carol99|kid_42/)
+    expect(out).toMatchObject({ mode: 'normal', version: 1, listType: 'bullet' })
+  })
+
+  it('scrubs a top-level text id like any other field', () => {
+    const t = miniPlan([{ name: 'id', type: 'text' }])
+    const out = scrubDocument(t.level, { _id: 'x', id: 'alice.smith@school.test' }, ctxOf())
+    expect(JSON.stringify(out)).not.toMatch(/alice\.smith/)
   })
 })

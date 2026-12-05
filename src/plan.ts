@@ -314,8 +314,9 @@ function buildLevel(fields: readonly ConfigField[], scope: Scope, parentPath: st
       continue
     }
     scope.found.add(path)
-    // The database's own keys, and the `id` Payload adds to array and block items, are not judged.
-    if ((top && (SYSTEM_KEYS.has(name) || name === 'id')) || (where === 'item' && name === 'id')) continue
+    // The database's own keys, and the `id` Payload adds to array and block items, are not judged. A top-level `id`
+    // is a field like any other: a text id can hold an email address (Simon's review of PR 5), so it is typed or refused.
+    if ((top && SYSTEM_KEYS.has(name)) || (top && name === 'id' && field.type === 'number') || (where === 'item' && name === 'id')) continue
     if (top && scope.system?.has(name)) {
       nodes.push(scope.system.get(name) as PlanNode)
       continue

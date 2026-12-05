@@ -37,3 +37,4 @@ Dated decisions for this repo, newest last.
   - A fake of a unique field is not checked for a clash. The expected result of a clash on a unique index is a failed write that stops the run, with the database thrown away. No test has forced one yet.
   - `dropCollections` lists host collections to drop, and they are not walked. `payload-kv` and other collections Payload adds later fall to the no-rule drop unless the host lists them.
   - The report is in memory only. Writing `report.json` and `report.md` belongs to the checks slice.
+- 2026-12-04: after review of the engine slice, paging is by id snapshot and `$in` batches so mixed id types are safe, a short batch fails the run, numbers in free-text json and rich text become 0, and only known structure words are kept under structure keys. A top-level text `id` is scrubbed; a number `id` is skipped. The engine does not guard against a non-throwaway database; the command line slice will.

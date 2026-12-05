@@ -21,7 +21,10 @@ Limits you should know about:
 
 - The engine changes the database you hand it. If it fails half way, throw that database away.
 - A kept real email can receive real mail from a test site. Stop outgoing mail there before the first copy.
-- Rich text and `json-structure` values keep their shape. Strings under keys such as `type` and `format` stay, and every other string becomes the fixed text.
+- Rich text and `json-structure` values keep their shape. A string stays only when it is a known structure word under its own key, such as `paragraph` under `type` or `h2` under `tag`. Every other string becomes the fixed text, and every number except structure numbers such as `version` and `indent` becomes 0, so an age, a phone number or a coordinate does not survive.
+- The engine scrubs and drops collections in whatever database it is given. It does not check that the database is a throwaway copy on a loopback address. That check belongs to the command line slice, so call the engine only on a copy.
+- A fake street address keeps the real region and country. Only the street lines and the city are replaced.
+- A top-level text `id` field is scrubbed like any other field. A number `id` is left alone.
 - The engine does not restore, dump, copy or swap anything. That is the next slice.
 
 The design for the rest is in `docs/design.md`.

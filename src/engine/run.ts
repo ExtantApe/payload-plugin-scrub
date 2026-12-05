@@ -126,15 +126,17 @@ async function rewrite(
   handler: (doc: Record<string, unknown>) => Record<string, unknown> | null,
 ): Promise<void> {
   const col = db.collection(name)
-  let last: unknown
-  let first = true
-  for (;;) {
-    // Pages by _id, so a document that was rewritten is never read again.
-    const filter: Document = first ? {} : { _id: { $gt: last } }
-    const docs = await col.find(filter).sort({ _id: 1 }).limit(batchSize).toArray()
-    if (docs.length === 0) break
-    first = false
-    last = docs[docs.length - 1]?._id
+  // The ids are read once, up front, and the documents are fetched by `$in` in batches. Paging with `_id: {$gt}`
+  // compares ids of one type only, so a collection that mixes number, string and ObjectId ids would stop after
+  // the first type and leave the rest unscrubbed (Simon's review of PR 5). A document that is rewritten is not
+  // read again, because the list of ids is fixed. A batch that comes back short fails the run.
+  const ids = (await col.find({}, { projection: { _id: 1 } }).toArray()).map((d) => d._id)
+  for (let from = 0; from < ids.length; from += batchSize) {
+    const want = ids.slice(from, from + batchSize)
+    const docs = await col.find({ _id: { $in: want } }).toArray()
+    if (docs.length !== want.length) {
+      throw new ScrubEngineError(`${name}: read ${docs.length} of ${want.length} documents in a batch, so some data may be left unscrubbed. Throw this database away.`)
+    }
     const ops: AnyBulkWriteOperation[] = []
     for (const doc of docs) {
       report.read++

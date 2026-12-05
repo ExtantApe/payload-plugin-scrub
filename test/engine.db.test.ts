@@ -413,6 +413,18 @@ describe.skipIf(!docker)('scrubbing a restored database in place', () => {
     expect(report.collections.people).toMatchObject({ read: 7, written: 7 })
   })
 
+  it('scrubs every document when ids are of mixed types, across batches', async () => {
+    const db = freshDb()
+    const mixed = [id(), 'a-string-id', 7, id(), 'b-string-id', 3, id(), 'c-string-id', 11]
+    const rows = mixed.map((_id, i) => person(_id as unknown as ObjectId, `LEAK-m${i}`))
+    await db.collection('people').insertMany(rows)
+    const report = await scrubDatabase({ ...options(db), batchSize: 2, flag: undefined })
+    const after = await db.collection('people').find({}).toArray()
+    expect(after).toHaveLength(9)
+    expect(JSON.stringify(after)).not.toMatch(/LEAK-m/)
+    expect(report.collections.people).toMatchObject({ read: 9, written: 9 })
+  })
+
   it('leaves system collections alone', async () => {
     const db = freshDb()
     await db.collection('people').insertOne(person(id(), 'LEAK-s'))

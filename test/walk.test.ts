@@ -127,6 +127,10 @@ describe('walker', () => {
     expect(paths(missing)).toEqual(['p.c:unresolved-block'])
   })
 
+  it('does not judge a number id, which holds no text', () => {
+    expect(findUntypedFields(one([{ name: 'id', type: 'number' }])).untyped).toEqual([])
+  })
+
   it('reports a field with no name and one with an unsafe name', () => {
     const r = findUntypedFields(one([{ type: 'text' }, { name: '__proto__', type: 'text' }]))
     expect(paths(r)).toEqual(['things.(text):unnamed-field', 'things.__proto__:unsafe-name'])

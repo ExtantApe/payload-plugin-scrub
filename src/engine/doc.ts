@@ -52,22 +52,19 @@ const ITEM_KNOWN: ReadonlySet<string> = new Set(['id'])
 const BLOCK_KNOWN: ReadonlySet<string> = new Set(['id', 'blockType', 'blockName'])
 const NO_KEYS: ReadonlySet<string> = new Set()
 
-/** Keys whose short word-like strings are structure (node types, alignment), not content. */
-const STRUCTURAL_KEYS = new Set([
-  'type',
-  'version',
-  'format',
-  'direction',
-  'indent',
-  'mode',
-  'style',
-  'tag',
-  'listType',
-  'textFormat',
-  'textStyle',
-  'blockType',
-])
-const STRUCTURAL_VALUE = /^[A-Za-z0-9_-]{1,32}$/
+// The strings that are structure (node types, alignment, list kinds), by key. Only these exact values are kept inside
+// text and rich text. Any other string under the same key is content and goes through the fake: `alicesmith2017` under
+// `tag` is a handle, not a heading.
+const STRUCTURAL_STRINGS: Record<string, ReadonlySet<string>> = {
+  type: new Set(['root', 'paragraph', 'heading', 'text', 'linebreak', 'tab', 'link', 'autolink', 'list', 'listitem', 'quote', 'horizontalrule', 'upload', 'relationship', 'block', 'inlineBlock', 'code', 'code-highlight', 'table', 'tablerow', 'tablecell']),
+  format: new Set(['', 'left', 'center', 'right', 'justify', 'start', 'end']),
+  direction: new Set(['ltr', 'rtl']),
+  mode: new Set(['normal', 'token', 'segmented']),
+  tag: new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol']),
+  listType: new Set(['bullet', 'number', 'check']),
+}
+// Numbers under these keys are structure (Lexical's version, indent, format bits). Any other number is content.
+const STRUCTURAL_NUMBER_KEYS = new Set(['version', 'format', 'indent', 'detail', 'textFormat', 'start', 'value', 'colSpan', 'rowSpan', 'headerState'])
 const SCALAR_BSON = new Set(['ObjectId', 'ObjectID', 'Decimal128', 'Int32', 'Double', 'Long', 'Timestamp'])
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -89,9 +86,11 @@ function scalarish(value: unknown): boolean {
 /** Every string inside a value goes through `fn`, except short structural strings under structural keys. */
 function deep(value: unknown, fn: (s: string) => string, key?: string): unknown {
   if (typeof value === 'string') {
-    return key !== undefined && STRUCTURAL_KEYS.has(key) && STRUCTURAL_VALUE.test(value) ? value : fn(value)
+    return key !== undefined && STRUCTURAL_STRINGS[key]?.has(value) ? value : fn(value)
   }
-  if (value === null || typeof value === 'number' || typeof value === 'boolean') return value
+  // A number under a content key (an age, a phone stored as a number, a coordinate) is content: it becomes 0.
+  if (typeof value === 'number') return key !== undefined && STRUCTURAL_NUMBER_KEYS.has(key) ? value : 0
+  if (value === null || typeof value === 'boolean') return value
   if (Array.isArray(value)) return value.map((v) => deep(v, fn, key))
   if (isPlainObject(value)) {
     const out: Record<string, unknown> = {}
