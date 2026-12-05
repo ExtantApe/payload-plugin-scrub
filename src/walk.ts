@@ -12,9 +12,9 @@ export type WalkResult = {
   untyped: UntypedField[]
   /** `<slug>.<path>` entries from `declaredPaths` that are not in the config. */
   stale: string[]
-  /** Relationships to a person collection that `subject` does not list. */
+  /** Relationships to a person collection that neither `subject` nor `staff` lists. */
   missingSubject: MissingSubject[]
-  /** `subject` entries that name no collection, no field, or a field that links no person. */
+  /** `subject` or `staff` entries that name no collection, no field, or a field that links no person. */
   invalidSubject: InvalidSubject[]
 }
 

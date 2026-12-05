@@ -248,6 +248,90 @@ describe.skipIf(!docker)('scrubbing a restored database in place', () => {
     expect(notes.some((n) => n.author?.equals?.(ids.noAudit) && n.reviewers[0].equals(ids.ok))).toBe(true)
   })
 
+  describe('staff links', () => {
+    const staffConfig = (): ScrubConfigInput => {
+      const base = config()
+      return {
+        ...base,
+        collections: [
+          ...base.collections,
+          {
+            slug: 'tickets',
+            fields: [
+              { name: 'requester', type: 'relationship', relationTo: 'people' },
+              { name: 'reviewedBy', type: 'relationship', relationTo: 'people' },
+              { name: 'body', type: 'textarea' },
+            ],
+          },
+        ],
+      }
+    }
+    const tickets = (): Array<Record<string, unknown>> => [
+      { _id: id(), requester: ids.ok, reviewedBy: ids.plain, body: 'KEPT-t1 flagged requester, unflagged reviewer' },
+      { _id: id(), requester: ids.plain, reviewedBy: ids.ok, body: 'LEAK-t2 unflagged requester, flagged reviewer' },
+      { _id: id(), reviewedBy: ids.ok, body: 'LEAK-t3 only a flagged reviewer' },
+      { _id: id(), requester: ids.ok, reviewedBy: ids.ok, body: 'KEPT-t4 both flagged' },
+      { _id: id(), requester: ids.plain, reviewedBy: ids.plain, body: 'LEAK-t5 nobody flagged' },
+    ]
+    const bodies = async (db: Db) => (await db.collection('tickets').find({}).toArray()).map((t) => String(t.body))
+    const staffOptions = (db: Db, extra: Partial<ScrubDatabaseOptions>) =>
+      options(db, [], { config: staffConfig(), ...extra })
+
+    it('ignores a staff link when deciding subjects, so a flagged reviewer keeps nothing of other people', async () => {
+      const db = freshDb()
+      await seed(db)
+      await db.collection('tickets').insertMany(tickets())
+      const report = await scrubDatabase(
+        staffOptions(db, { subject: { ...SUBJECTS, tickets: ['requester'] }, staff: { tickets: ['reviewedBy'] } }),
+      )
+      const out = await bodies(db)
+      // Kept real: the two with a flagged requester. The unflagged reviewer on t1 makes no difference.
+      expect(out.filter((b) => b.startsWith('KEPT-')).sort()).toEqual([
+        'KEPT-t1 flagged requester, unflagged reviewer',
+        'KEPT-t4 both flagged',
+      ])
+      // The flagged reviewer keeps neither t2 (other person's record) nor t3 (no subject at all).
+      expect(out.filter((b) => b === 'Scrubbed text.')).toHaveLength(3)
+      expect(out.join('')).not.toContain('LEAK')
+      expect(report.collections.tickets).toMatchObject({ recordsReal: 2, recordsMixed: 0, recordsScrubbed: 3 })
+      // The links stay, so the scrubbed copy still shows who reviewed what.
+      const t3 = (await db.collection('tickets').find({ requester: { $exists: false } }).toArray())[0]!
+      expect(t3.reviewedBy.equals(ids.ok)).toBe(true)
+    })
+
+    it('scrubs a record that has staff links and no subject', async () => {
+      const db = freshDb()
+      await seed(db)
+      await db.collection('tickets').insertOne({ _id: id(), reviewedBy: ids.ok, body: 'LEAK-only staff' })
+      await scrubDatabase(staffOptions(db, { subject: { ...SUBJECTS, tickets: ['requester'] }, staff: { tickets: ['reviewedBy'] } }))
+      expect(await bodies(db)).toEqual(['Scrubbed text.'])
+    })
+
+    it('counts the link as a subject when it is not marked staff, as before', async () => {
+      const db = freshDb()
+      await seed(db)
+      await db.collection('tickets').insertMany(tickets())
+      const report = await scrubDatabase(staffOptions(db, { subject: { ...SUBJECTS, tickets: ['requester', 'reviewedBy'] } }))
+      const out = await bodies(db)
+      // The old result: t3 is kept real through its reviewer alone, and t1 and t2 are mixed.
+      expect(out.filter((b) => b.startsWith('KEPT-') || b.startsWith('LEAK-t3'))).toEqual(['LEAK-t3 only a flagged reviewer', 'KEPT-t4 both flagged'])
+      expect(report.collections.tickets).toMatchObject({ recordsReal: 2, recordsMixed: 2, recordsScrubbed: 1 })
+    })
+
+    it('stops before touching anything when a link is listed nowhere, or both ways', async () => {
+      const db = freshDb()
+      await seed(db)
+      await db.collection('tickets').insertMany(tickets())
+      const before = await snapshot(db)
+      await expect(scrubDatabase(staffOptions(db, { subject: { ...SUBJECTS, tickets: ['requester'] } }))).rejects.toBeInstanceOf(ScrubCoverageError)
+      await expect(
+        scrubDatabase(staffOptions(db, { subject: { ...SUBJECTS, tickets: ['requester', 'reviewedBy'] }, staff: { tickets: ['reviewedBy'] } })),
+      ).rejects.toBeInstanceOf(ScrubCoverageError)
+      expect(await snapshot(db)).toEqual(before)
+      expect(await dump(db, 'tickets')).toContain('LEAK-t2')
+    })
+  })
+
   it('scrubs version snapshots even of a kept record, and drops a version collection with no parent', async () => {
     const db = freshDb()
     await seed(db)

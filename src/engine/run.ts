@@ -218,7 +218,7 @@ export async function scrubDatabase(options: ScrubDatabaseOptions): Promise<Scru
   if (plan.untyped.length + plan.stale.length + plan.missingSubject.length + plan.invalidSubject.length > 0) {
     throw new ScrubCoverageError(
       `the config has ${plan.untyped.length} untyped fields, ${plan.stale.length} stale declarations, ` +
-        `${plan.missingSubject.length} person links missing from subject and ${plan.invalidSubject.length} invalid subject entries`,
+        `${plan.missingSubject.length} person links missing from subject or staff and ${plan.invalidSubject.length} invalid subject entries`,
       plan,
     )
   }

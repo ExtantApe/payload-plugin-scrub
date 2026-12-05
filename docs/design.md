@@ -139,9 +139,19 @@ subject: { orders: ['customer'], notes: ['author', 'owner'] }
 
 The walker also treats every relationship to a person collection as a subject link and fails when one is not listed, so a record that links several people is not missed.
 
+A link that says who handled a record, not who it is about (`reviewedBy`, `approvedBy`, `assignedTo`), is a **staff link**. List it under `staff` instead:
+
+```ts
+subject: { tickets: ['requester'] }
+staff: { tickets: ['reviewedBy', 'assignedTo'] }
+```
+
+A staff link is covered, so the walker stops complaining about it, but it never decides how a record is treated. A flagged reviewer does not keep other people's records real, and an unflagged reviewer does not turn a flagged person's record into a mixed one. A link listed in neither map still fails the walker, and a path listed in both is invalid, so nothing becomes staff by accident. Leaving `staff` out gives the old behaviour.
+
 Rules:
 
 - A record keeps its real values only when it links **at least one** person and every person it links is flagged and eligible. A record that links nobody never counts as flagged and is scrubbed. This includes an order or note that names a person only in a plain text field or a rich text node.
+- A record whose only person links are staff links links nobody, so it is scrubbed. The same holds when a collection lists only staff paths.
 - A mixed record (some linked people flagged, some not) keeps ids, links, dates and numbers. Fields of person type are scrubbed, and free text is replaced.
 - The flagged person's own row stays real.
 - In records that keep real values, `fake`, `text` and `coarse` are skipped. `drop` is never skipped.
@@ -153,7 +163,7 @@ Rules:
 
 - every field path with no type (no tag and no default),
 - every tag or override on a path that no longer exists,
-- every relationship to a person collection missing from `subject`.
+- every relationship to a person collection missing from `subject` and `staff`.
 
 It is meant to run in the host's own test suite, so a new field of unclear type fails CI the day it is added. A plugin upgrade that adds fields does the same.
 
@@ -285,7 +295,7 @@ All tests use a local throwaway database and made-up data, and remove what they 
 - A `number`, `date`, `select` or `radio` field in an untagged non-person collection fails the walker. The same field in a collection tagged as holding no personal data keeps.
 - `latestFlagChanges` receives only the temp database handle and runs before the scrub. A flag with no audit entry is scrubbed.
 - A flagged record keeps its real email and its free text as written. A birth date keeps its real month and year, and only the day changes.
-- A relationship to a person collection missing from `subject` fails the walker.
+- A relationship to a person collection missing from `subject` and `staff` fails the walker. A staff link never keeps a record real and never makes one mixed.
 
 ## Versioning
 
