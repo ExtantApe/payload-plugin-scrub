@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Street line type.** A new data type, `street-line`, fakes only the street number and name, and gives the same line a `street-address` tag gives for the same value. A host that keeps the real city, state, postal code and country of a stored address tags those fields `label`. Tested: unit tests for the faker (same line as the full address, empty stays empty) and one document test that fakes name, line and phone and keeps city, state, postal code and country. Not tested: a real site's address fields.
+- **Street line type.** A new data type, `street-line`, fakes only the street number and name, and gives the same line a `street-address` tag gives for the same value. A host that keeps the real city, state, postal code and country of a stored address tags those fields `label`. Tested: unit tests for the faker (same line as the full address, empty stays empty) and one document test that fakes name, line and phone and keeps city, state, postal code and country. 187 tests pass. Not tested: a real site's address fields.
 
 ## 0.1.0 (2026-12-05)
 
