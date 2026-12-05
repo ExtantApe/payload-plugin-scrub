@@ -78,6 +78,11 @@ export function defaultFor(fieldType: string): FieldDefault {
     : { kind: 'none' }
 }
 
+/** Where the city in a fake street address comes from: real US city names or made-up ones. */
+export const CITY_NAMES = ['real', 'made-up'] as const
+export type CityNames = (typeof CITY_NAMES)[number]
+export const DEFAULT_CITY_NAMES: CityNames = 'real'
+
 export class ScrubConfigError extends Error {
   constructor(message: string) {
     super(message)
