@@ -40,6 +40,12 @@ function readJson(file: string): unknown {
   return JSON.parse(readFileSync(file, 'utf8'))
 }
 
+// An entry that is null, or anything but an object, would otherwise surface later as a TypeError or a vague refusal.
+function assertEntry(entry: unknown, index: number, file: 'manifest' | 'journal'): void {
+  if (entry === null || entry === undefined) throw new Error(`the ${file} has an empty entry at position ${index}`)
+  if (typeof entry !== 'object' || Array.isArray(entry)) throw new Error(`the ${file} has an entry that is not an object at position ${index}`)
+}
+
 export class Manifest {
   static file(stateDir: string): string {
     return join(stateDir, 'manifest.json')
@@ -64,6 +70,7 @@ export class Manifest {
     if (raw === undefined) return undefined
     const data = raw as Partial<ManifestData>
     if (data.version !== 1 || !Array.isArray(data.entries)) throw new Error('the manifest in the state folder is not one this version wrote')
+    data.entries.forEach((e, i) => assertEntry(e, i, 'manifest'))
     return data as ManifestData
   }
 
@@ -168,6 +175,7 @@ export class Journal {
     if (data.version !== 1 || !Array.isArray(data.collections) || typeof data.db !== 'string') {
       throw new Error('the swap journal in the state folder is not one this version wrote')
     }
+    data.collections.forEach((e, i) => assertEntry(e, i, 'journal'))
     return new Journal(Journal.file(stateDir), data as JournalData)
   }
 

@@ -71,7 +71,7 @@ The config file's default export is a `ScrubCopyConfig`, or a function that retu
 - `target`: `uri`, `db`, and the `allowedDbs` and `allowedHosts` lists. A target that is not on both lists, or that is the source, is refused.
 - `sentinel`: `{ collection, id }`, a document the host puts in each allowed target. It must be on the target and absent from the source archive.
 - `carryOver`: `[{ collection, filter }]`, documents on the target that survive a copy.
-- `postCopy`: commands to run after the swap, each `{ name, run }` or `{ name, command, args }`.
+- `postCopy`: commands to run after the swap, each `{ name, run }` or `{ name, command, args }`. A post-copy command can outlive a SIGKILL of the run, because the run can no longer signal it, so make each command safe to run twice.
 - `isMaintenanceOn`: the host's gate. The swap refuses to start unless it returns true.
 - `stateDir`: where the manifest, the swap journal and the reports live. It must outlive one run. `reportDir`, `scratchDir`, `targetFreeBytes`, `stagePrefix` and `prevPrefix` are optional.
 

@@ -312,6 +312,44 @@ describe('walker', () => {
     })
   })
 
+  describe('maps that inherit entries', () => {
+    const inherit = (own: Record<string, string[]>, base: Record<string, string[]>) => Object.assign(Object.create(base), own) as Record<string, string[]>
+
+    it('does not count an inherited staff entry as coverage', () => {
+      const staff = inherit({}, { notes: ['reviewers'] })
+      const r = findUntypedFields(makeConfig(), { subject: { orders: ['customer'], notes: ['author'] }, staff })
+      expect(r.missingSubject).toEqual([{ slug: 'notes', path: 'reviewers', persons: ['people'] }])
+      expect(isCovered(r)).toBe(false)
+    })
+
+    it('does not count an inherited subject entry as coverage', () => {
+      const subject = inherit({ orders: ['customer'] }, { notes: ['author'] })
+      const r = findUntypedFields(makeConfig(), { subject, staff: { notes: ['reviewers'] } })
+      expect(r.missingSubject).toEqual([{ slug: 'notes', path: 'author', persons: ['people'] }])
+    })
+
+    it('does not hide an overlap that sits in an inherited map', () => {
+      const staff = inherit({}, { notes: ['reviewers'] })
+      const r = findUntypedFields(makeConfig(), { subject: { ...SUBJECT, notes: ['author', 'reviewers'] }, staff })
+      expect(r.invalidSubject).toEqual([])
+      expect(r.missingSubject).toEqual([])
+      // The same overlap in own entries still fails.
+      const own = findUntypedFields(makeConfig(), { subject: { ...SUBJECT, notes: ['author', 'reviewers'] }, staff: { notes: ['reviewers'] } })
+      expect(own.invalidSubject).toEqual([{ slug: 'notes', path: 'reviewers', reason: 'subject-and-staff' }])
+    })
+
+    it('does not run the owner and person-link checks on inherited entries', () => {
+      const staff = inherit({}, { ghosts: ['x'], orders: ['nope'] })
+      const r = findUntypedFields(makeConfig(), { subject: SUBJECT, staff })
+      expect(r.invalidSubject).toEqual([])
+    })
+
+    it('treats a plain map as before', () => {
+      const r = findUntypedFields(makeConfig(), { subject: { orders: ['customer'], notes: ['author'] }, staff: { notes: ['reviewers'] } })
+      expect(r).toEqual({ untyped: [], stale: [], missingSubject: [], invalidSubject: [] })
+    })
+  })
+
   describe('Payload collections and the host drop list', () => {
     it('does not walk Payload own collections', () => {
       const r = findUntypedFields({

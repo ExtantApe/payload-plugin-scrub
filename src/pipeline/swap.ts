@@ -48,7 +48,8 @@ export function assertJournalNames(db: Db, journal: Journal, prefixes: SwapPrefi
   if (journal.data.db !== db.databaseName) bad('it names another database')
   if (prefixes.stage === '' || prefixes.prev === '') bad('a prefix is empty')
   const seen = new Set<string>()
-  for (const e of journal.data.collections) {
+  for (const [i, e] of journal.data.collections.entries()) {
+    if (e === null || typeof e !== 'object') bad(`the journal has an empty entry at position ${i}`)
     if (typeof e?.name !== 'string' || typeof e.stage !== 'string' || typeof e.prev !== 'string') bad('an entry is not text')
     if (e.name === '' || e.name.startsWith('system.') || e.name.startsWith(prefixes.stage) || e.name.startsWith(prefixes.prev)) bad('a live name is not one the copy makes')
     if (e.stage !== `${prefixes.stage}${e.name}`) bad('a stage name does not have the stage prefix')

@@ -476,19 +476,21 @@ export function buildPlan(config: ScrubConfigInput, options: PlanOptions = {}): 
   }
   for (const g of config.globals ?? []) build('global', g.slug, GLOBALS_COLLECTION, g.fields ?? [], g.custom, false, false)
 
-  const subject = options.subject ?? {}
-  const staff = options.staff ?? {}
+  // Own enumerable entries only, the same way the engine reads `subject`. An entry a map inherits counts as nothing, so
+  // it covers no link and the walker still fails on one that is listed nowhere.
+  const subject = new Map(Object.entries(options.subject ?? {}))
+  const staff = new Map(Object.entries(options.staff ?? {}))
   const missingSubject: MissingSubject[] = []
   for (const [slug, relations] of relationsBySlug) {
-    const listed = new Set([...(subject[slug] ?? []), ...(staff[slug] ?? [])])
+    const listed = new Set([...(subject.get(slug) ?? []), ...(staff.get(slug) ?? [])])
     for (const r of relations) {
       const persons = r.relationTo.filter((t) => personCollections.has(t))
       if (persons.length > 0 && !listed.has(r.path)) missingSubject.push({ slug, path: r.path, persons })
     }
   }
   const invalidSubject: InvalidSubject[] = []
-  const check = (map: Readonly<Record<string, readonly string[]>>, isStaff: boolean): void => {
-    for (const [slug, paths] of Object.entries(map)) {
+  const check = (map: ReadonlyMap<string, readonly string[]>, isStaff: boolean): void => {
+    for (const [slug, paths] of map) {
       const relations = relationsBySlug.get(slug)
       for (const path of paths) {
         if (!relations) {
@@ -499,7 +501,7 @@ export function buildPlan(config: ScrubConfigInput, options: PlanOptions = {}): 
         // A path that is missing and a path that is not a person link are the same mistake.
         if (!r || !r.relationTo.some((t) => personCollections.has(t))) {
           invalidSubject.push({ slug, path, reason: 'not-a-person-link' })
-        } else if (isStaff && (subject[slug] ?? []).includes(path)) {
+        } else if (isStaff && (subject.get(slug) ?? []).includes(path)) {
           // Listed both ways: the host has not decided, so the run stops. Reported once, from the staff side.
           invalidSubject.push({ slug, path, reason: 'subject-and-staff' })
         }
