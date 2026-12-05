@@ -236,7 +236,7 @@ The report is written as `report.json` and `report.md` and printed in the run lo
 - A failure during the swap reads the journal and renames the collections already swapped back from `prev`, then cleans up. If the rollback fails, the report states which collections are in which state and the run ends with a failing status.
 - Clean-up may drop temp and stage. It never drops a `prev` collection while the journal shows a swap that is not done. In that state it rolls back from `prev` or stops and reports, and it leaves `prev` alone.
 - `prev` collections are dropped only after every post-copy command has succeeded. If one fails, they stay and the report says so.
-- A killed run is cleaned up by the next one, which reads the previous manifest and journal. It removes only temp and stage, and rolls back or stops on `prev` as above.
+- A killed run is cleaned up by the next one, which reads the previous manifest and journal. It removes only temp and stage, and rolls back or stops on `prev` as above. A stage collection with no manifest entry left is dropped only if the stage ledger names it. A stop signal during the swap is held until the swap has rolled back, and the tools run in a process group that ends with the run.
 - Logs and reports hold counts only.
 
 ## Repo layout
