@@ -2,6 +2,12 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-05, after the street-line type
+
+- Promises covered by tests: `street-line` fakes only the street number and name, gives the same line as a `street-address` tag for the same value, and leaves an empty value empty; a document with a `street-line` field fakes name, line and phone and keeps city, state, postal code and country tagged `label`.
+- Gaps added: the two tests above, in `test/fakers.test.ts` and `test/engine-doc.test.ts`. 187 tests in all.
+- Gaps skipped: postal-code handling for minors (same rules as adults by the owner's ruling, nothing to test beyond the adult case); a real site's address fields.
+
 ## 2026-12-04, round 7: after the fourth review
 
 - Promises covered by tests: a rich text number survives only on the node type that owns its key and inside Lexical's range (a list item `value` of a phone number, a made-up node type, an untyped node, an out-of-range `format` and a key on the wrong node type all become 0, and the real structure numbers of root, paragraph, text, list, list item and table cells stay); an `_id` that is binary, an object or a date stops the run like a text one; a bad `_id` in a later collection means no earlier collection is written.

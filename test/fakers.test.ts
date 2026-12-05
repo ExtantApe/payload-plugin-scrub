@@ -8,6 +8,7 @@ import {
   coarsePostalCode,
   fakeEmail,
   fakeOrgName,
+  fakeStreetLine,
   fakePersonName,
   fakePersonalUrl,
   fakePhone,
@@ -109,6 +110,15 @@ describe('fakers', () => {
       seen.add(out)
     }
     expect(collisions).toBeLessThanOrEqual(1)
+  })
+
+  it('fakes the street line alone, the same as the line of a full address', () => {
+    const line = fakeStreetLine(keyA, '12 Real Street')
+    expect(line).toMatch(/^\d+ \S+ \S+$/)
+    expect(line).not.toContain('Real')
+    expect((fakeStreetAddress(keyA, '12 Real Street') as { line1: string }).line1).toBe(line)
+    expect(fakeStreetLine(keyA, '12 Real Street')).toBe(line)
+    expect(fakeStreetLine(keyA, '   ')).toBe('')
   })
 
   it('fakes a street line and a city', () => {

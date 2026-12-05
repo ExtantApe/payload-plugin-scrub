@@ -421,4 +421,30 @@ describe('scrubbing one document', () => {
     expect((out.d as ObjectId).equals(oid)).toBe(true)
     expect(JSON.stringify(out)).not.toMatch(/6025550142|2017/)
   })
+
+  it('fakes the name, street line and phone of an address and keeps city, state, postal code and country', () => {
+    const t = miniPlan([
+      {
+        name: 'ship',
+        type: 'group',
+        fields: [
+          { name: 'name', type: 'text', custom: scrubTag('person-name') },
+          { name: 'line1', type: 'text', custom: scrubTag('street-line') },
+          { name: 'phone', type: 'text', custom: scrubTag('phone') },
+          { name: 'city', type: 'text', custom: scrubTag('label') },
+          { name: 'state', type: 'text', custom: scrubTag('label') },
+          { name: 'postal', type: 'text', custom: scrubTag('label') },
+          { name: 'country', type: 'text', custom: scrubTag('label') },
+        ],
+      },
+    ])
+    const ship = scrubDocument(
+      t.level,
+      { _id: 1, ship: { name: 'Zed Real', line1: '12 Real Street', phone: '+1 202 555 0123', city: 'Leeds', state: 'WY', postal: 'LS1 4AB', country: 'GB' } },
+      ctxOf(),
+    ).ship as Record<string, string>
+    expect(ship).toMatchObject({ city: 'Leeds', state: 'WY', postal: 'LS1 4AB', country: 'GB' })
+    expect(JSON.stringify(ship)).not.toMatch(/Zed|Real|0123/)
+    expect(ship.line1).toMatch(/^\d+ \S+ \S+$/)
+  })
 })

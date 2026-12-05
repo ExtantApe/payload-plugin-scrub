@@ -11,6 +11,7 @@ export const DATA_TYPE_RULES = {
   'org-name': 'fake',
   phone: 'fake',
   'street-address': 'fake',
+  'street-line': 'fake',
   'postal-code': 'coarse',
   'geo-point': 'coarse',
   'birth-date': 'coarse',
