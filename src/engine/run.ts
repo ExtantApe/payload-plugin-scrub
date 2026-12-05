@@ -143,7 +143,7 @@ async function rewrite(
   const col = db.collection(name)
   // The ids are read once, up front, and the documents are fetched by `$in` in batches. Paging with `_id: {$gt}`
   // compares ids of one type only, so a collection that mixes number, string and ObjectId ids would stop after
-  // the first type and leave the rest unscrubbed (the review of PR 5). A document that is rewritten is not
+  // the first type and leave the rest unscrubbed (found in review). A document that is rewritten is not
   // read again, because the list of ids is fixed. A batch that comes back short fails the run, and so does a count that
   // differs at the end, which catches a document added late.
   let dropped = 0
@@ -221,7 +221,7 @@ export async function scrubDatabase(options: ScrubDatabaseOptions): Promise<Scru
   if (plan.untyped.length + plan.stale.length + plan.missingSubject.length + plan.invalidSubject.length > 0) {
     throw new ScrubCoverageError(
       `the config has ${plan.untyped.length} untyped fields, ${plan.stale.length} stale declarations, ` +
-        `${plan.missingSubject.length} person links missing from subject and ${plan.invalidSubject.length} invalid subject entries`,
+        `${plan.missingSubject.length} person links missing from subject or staff and ${plan.invalidSubject.length} invalid subject entries`,
       plan,
     )
   }

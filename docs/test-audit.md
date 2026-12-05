@@ -2,6 +2,12 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-05, after staff links
+
+- Promises covered by tests: a link under `staff` is covered by the walker and a link listed nowhere still fails; staff entries that name no collection, no person link, or a path also under `subject` are invalid; leaving `staff` out or empty gives the same result as before; a flagged reviewer keeps neither another person's record nor a record with only staff links; an unflagged reviewer does not make a flagged person's record mixed; the unmarked default still counts a reviewer as a subject; a missing or doubled listing stops the run before anything is written.
+- Gaps added: the 7 tests above, in `test/walk.test.ts` and `test/engine.db.test.ts`. 194 tests in all.
+- Gaps skipped: a polymorphic or many-valued staff link (the engine never reads staff paths, so the subject tests for those shapes cover the reader); a real site's reviewer fields.
+
 ## 2026-12-05, round 3: after the second review
 
 - Promises covered by tests: a stop signal never drops the stage collections once the swap has started, and the swap finishes its collection and rolls back before the exit (real SIGTERM and SIGINT at the first rename, between the two renames of one collection and after the last rename); the dump and restore tools do not outlive a killed run, and the next run clears only the stage collections the ledger names (real SIGKILL during the stage restore, with and without the manifest, and a look-alike collection that is left and refused); a manifest path is judged by its real path (a link, and a `link/..` path, leave outside files alone); percent-coded option names and values in the temp string are refused; a journal with names off the stage and prev prefixes, or for another database, is refused by the rollback and the drop of previous copies with nothing touched (unit tests on a database that fails if used, and a full run on a hand-edited journal).

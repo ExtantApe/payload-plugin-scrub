@@ -283,6 +283,35 @@ describe('walker', () => {
     })
   })
 
+  describe('staff links', () => {
+    it('covers a link listed under staff, and still fails one listed nowhere', () => {
+      const covered = findUntypedFields(makeConfig(), { subject: { orders: ['customer'], notes: ['author'] }, staff: { notes: ['reviewers'] } })
+      expect(covered).toEqual({ untyped: [], stale: [], missingSubject: [], invalidSubject: [] })
+      const open = findUntypedFields(makeConfig(), { subject: { orders: ['customer'] }, staff: { notes: ['reviewers'] } })
+      expect(open.missingSubject).toEqual([{ slug: 'notes', path: 'author', persons: ['people'] }])
+    })
+
+    it('changes nothing when staff is left out or empty', () => {
+      const plain = findUntypedFields(makeConfig(), { subject: SUBJECT })
+      expect(findUntypedFields(makeConfig(), { subject: SUBJECT, staff: {} })).toEqual(plain)
+      expect(buildPlan(makeConfig(), { subject: SUBJECT, staff: {} }).missingSubject).toEqual([])
+    })
+
+    it('rejects staff entries that name nothing, a link to no person, or a path also listed as a subject', () => {
+      const r = findUntypedFields(makeConfig(), {
+        subject: SUBJECT,
+        staff: { ghosts: ['x'], orders: ['nope'], pages: ['title'], notes: ['reviewers'] },
+      })
+      expect(r.invalidSubject).toEqual([
+        { slug: 'ghosts', path: 'x', reason: 'unknown-owner' },
+        { slug: 'orders', path: 'nope', reason: 'not-a-person-link' },
+        { slug: 'pages', path: 'title', reason: 'not-a-person-link' },
+        { slug: 'notes', path: 'reviewers', reason: 'subject-and-staff' },
+      ])
+      expect(isCovered(r)).toBe(false)
+    })
+  })
+
   describe('Payload collections and the host drop list', () => {
     it('does not walk Payload own collections', () => {
       const r = findUntypedFields({

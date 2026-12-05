@@ -52,6 +52,12 @@ export type PlanOptions = {
   personCollections?: readonly string[]
   /** Collection slug to the paths of its person links. */
   subject?: Readonly<Record<string, readonly string[]>>
+  /**
+   * Collection slug to the paths of its staff links: person links that say who handled the record (`reviewedBy`,
+   * `assignedTo`), not who it is about. A staff link is covered, but it never decides whether a record is kept real.
+   * A link in neither `subject` nor `staff` fails the walker, and a path in both is invalid.
+   */
+  staff?: Readonly<Record<string, readonly string[]>>
   /** Treat an untagged `text` field as untyped instead of scrubbing it as free text. */
   strictText?: boolean
   /** Collections the host lists as dropped. They are not walked. */
@@ -111,7 +117,7 @@ export type MissingSubject = { slug: string; path: string; persons: string[] }
 export type InvalidSubject = {
   slug: string
   path: string
-  reason: 'unknown-owner' | 'not-a-person-link'
+  reason: 'unknown-owner' | 'not-a-person-link' | 'subject-and-staff'
 }
 
 export type PlanInfo = {
@@ -471,29 +477,37 @@ export function buildPlan(config: ScrubConfigInput, options: PlanOptions = {}): 
   for (const g of config.globals ?? []) build('global', g.slug, GLOBALS_COLLECTION, g.fields ?? [], g.custom, false, false)
 
   const subject = options.subject ?? {}
+  const staff = options.staff ?? {}
   const missingSubject: MissingSubject[] = []
   for (const [slug, relations] of relationsBySlug) {
-    const listed = new Set(subject[slug] ?? [])
+    const listed = new Set([...(subject[slug] ?? []), ...(staff[slug] ?? [])])
     for (const r of relations) {
       const persons = r.relationTo.filter((t) => personCollections.has(t))
       if (persons.length > 0 && !listed.has(r.path)) missingSubject.push({ slug, path: r.path, persons })
     }
   }
   const invalidSubject: InvalidSubject[] = []
-  for (const [slug, paths] of Object.entries(subject)) {
-    const relations = relationsBySlug.get(slug)
-    for (const path of paths) {
-      if (!relations) {
-        invalidSubject.push({ slug, path, reason: 'unknown-owner' })
-        continue
-      }
-      const r = relations.find((x) => x.path === path)
-      // A path that is missing and a path that is not a person link are the same mistake.
-      if (!r || !r.relationTo.some((t) => personCollections.has(t))) {
-        invalidSubject.push({ slug, path, reason: 'not-a-person-link' })
+  const check = (map: Readonly<Record<string, readonly string[]>>, isStaff: boolean): void => {
+    for (const [slug, paths] of Object.entries(map)) {
+      const relations = relationsBySlug.get(slug)
+      for (const path of paths) {
+        if (!relations) {
+          invalidSubject.push({ slug, path, reason: 'unknown-owner' })
+          continue
+        }
+        const r = relations.find((x) => x.path === path)
+        // A path that is missing and a path that is not a person link are the same mistake.
+        if (!r || !r.relationTo.some((t) => personCollections.has(t))) {
+          invalidSubject.push({ slug, path, reason: 'not-a-person-link' })
+        } else if (isStaff && (subject[slug] ?? []).includes(path)) {
+          // Listed both ways: the host has not decided, so the run stops. Reported once, from the staff side.
+          invalidSubject.push({ slug, path, reason: 'subject-and-staff' })
+        }
       }
     }
   }
+  check(subject, false)
+  check(staff, true)
 
   const stale = (options.declaredPaths ?? []).filter((p) => !found.has(p))
   return { targets, personCollections, untyped, stale, missingSubject, invalidSubject, info }
