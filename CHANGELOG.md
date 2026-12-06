@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Small fixes.** (1) `subject` and `staff` are read through their own entries only, in the walker as in the engine. A map that inherits entries (`Object.create(base)`) used to cover a link while skipping the subject-and-staff overlap check and the unknown-owner and not-a-person-link checks. An inherited entry now counts as nothing, so a link listed only there still fails. (2) The README says a post-copy command can outlive a SIGKILL of the run, so a host should make its commands safe to run twice. (3) A null entry, or one that is not an object, in the journal or manifest now stops the read with `the journal has an empty entry at position N` (or `manifest`), and not a TypeError.
+  - Tested: 5 walker tests on inherited maps and a plain map, 4 tests on the state files. No database tests were needed.
+  - Not tested: a post-copy command that survives a real SIGKILL (the README line follows the code, which spawns it with no watchdog).
+
 - **Staff links.** New option `staff`, beside `subject`, for person links that say who handled a record and not who it is about: `staff: { tickets: ['reviewedBy', 'assignedTo'] }`. Before, such a link counted as a subject, so a flagged reviewer kept a record real when it had no other person link, and an unflagged reviewer made a flagged person's record mixed. A staff link is covered by the walker and ignored by the engine. A link listed in neither `subject` nor `staff` still fails the walker, and a path in both fails with the new reason `subject-and-staff`. A record with only staff links is scrubbed. Leaving `staff` out changes nothing. Both options are passed to `findUntypedFields`, `buildPlan` and `scrubDatabase`.
   - Tested: 3 walker tests and 4 database tests against a throwaway MongoDB 7 in Docker (a staff link ignored, a flagged reviewer keeping nothing of other people's, a staff-only record scrubbed, the unmarked default unchanged, a link listed nowhere or both ways refused before anything is written). 194 tests pass, twice in a row.
   - Not tested: a real Payload config with the host's own `reviewedBy` fields, and a polymorphic staff link.

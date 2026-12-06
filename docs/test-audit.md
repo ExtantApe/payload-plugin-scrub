@@ -2,6 +2,12 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-05, after the small fixes
+
+- Promises covered by tests: an inherited `subject` or `staff` entry covers no link and runs no checks, an overlap is still caught in own entries, a plain map behaves as before; a null or non-object journal or manifest entry stops the read with the position in the message.
+- Gaps added: 5 walker tests and 4 state file tests.
+- Gaps skipped: a post-copy command surviving a real SIGKILL (a README note only; the code adds no watchdog for it).
+
 ## 2026-12-05, after staff links
 
 - Promises covered by tests: a link under `staff` is covered by the walker and a link listed nowhere still fails; staff entries that name no collection, no person link, or a path also under `subject` are invalid; leaving `staff` out or empty gives the same result as before; a flagged reviewer keeps neither another person's record nor a record with only staff links; an unflagged reviewer does not make a flagged person's record mixed; the unmarked default still counts a reviewer as a subject; a missing or doubled listing stops the run before anything is written.

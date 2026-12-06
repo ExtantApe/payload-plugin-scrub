@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Db } from 'mongodb'
@@ -7,7 +7,7 @@ import { type ScrubCopyConfig, CopyRefusedError } from '../src/index.js'
 import { checkSpace } from '../src/checks/checks.js'
 import { assertTempServerLoopback, checkTargetNames } from '../src/pipeline/guard.js'
 import { helloHosts, uriReachesElsewhere } from '../src/pipeline/hosts.js'
-import { Journal } from '../src/pipeline/state.js'
+import { Journal, Manifest } from '../src/pipeline/state.js'
 import { assertJournalNames, dropPrevCollections, rollbackSwap } from '../src/pipeline/swap.js'
 
 // No database here. These cover the free space check, the temp host check and the swap journal.
@@ -195,5 +195,34 @@ describe('the swap journal is held to this run\'s names', () => {
     expect(() => assertJournalNames(target, journal, prefixes)).toThrow(/does not match this run/)
     await expect(rollbackSwap(target, journal, prefixes)).rejects.toThrow(/does not match this run/)
     await expect(dropPrevCollections(target, journal, prefixes)).rejects.toThrow(/does not match this run/)
+  })
+})
+
+describe('an empty entry in the state files', () => {
+  const dirWith = (file: string, body: unknown) => {
+    const dir = join(root, `e-${Math.random().toString(36).slice(2)}`)
+    mkdirSync(dir)
+    writeFileSync(join(dir, file), JSON.stringify(body))
+    return dir
+  }
+  const entry = { name: 'a', stage: 's_a', prev: 'p_a', hadLive: true, state: 'untouched' }
+  const journal = (collections: unknown[]) => ({ version: 1, db: 'db', phase: 'swapping', prevDropped: false, collections })
+
+  it('names the position of a null journal entry', () => {
+    expect(() => Journal.read(dirWith('journal.json', journal([entry, null])))).toThrow('the journal has an empty entry at position 1')
+  })
+
+  it('names the position of a journal entry that is not an object', () => {
+    expect(() => Journal.read(dirWith('journal.json', journal([7])))).toThrow('the journal has an entry that is not an object at position 0')
+  })
+
+  it('names the position of a null manifest entry', () => {
+    const dir = dirWith('manifest.json', { version: 1, runId: 'r', startedAt: 'now', entries: [null] })
+    expect(() => Manifest.readPrevious(dir)).toThrow('the manifest has an empty entry at position 0')
+  })
+
+  it('still reads a journal and a manifest whose entries are objects', () => {
+    expect(Journal.read(dirWith('journal.json', journal([entry])))?.data.collections).toHaveLength(1)
+    expect(Manifest.readPrevious(dirWith('manifest.json', { version: 1, runId: 'r', startedAt: 'now', entries: [] }))?.entries).toEqual([])
   })
 })
