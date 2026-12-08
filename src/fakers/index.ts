@@ -1,4 +1,4 @@
-import { CITY_NAMES, type CityNames, DEFAULT_CITY_NAMES, ScrubConfigError } from '../types.js'
+import { type CityNames, DEFAULT_CITY_NAMES, ScrubConfigError, assertCityNames } from '../types.js'
 import { type RunKey, assertKey, keyedHash, pick } from './seed.js'
 import { FIRST_NAMES, LAST_NAMES, MADE_UP_CITIES, ORG_SUFFIXES, REAL_CITIES, ORG_WORDS, STREET_SUFFIXES, STREET_WORDS } from './words.js'
 
@@ -68,9 +68,7 @@ export function fakeStreetAddress(
   value: string,
   cityNames: CityNames = DEFAULT_CITY_NAMES,
 ): FakeStreetAddress | '' {
-  if (!(CITY_NAMES as readonly string[]).includes(cityNames)) {
-    throw new ScrubConfigError(`cityNames must be one of ${CITY_NAMES.join(', ')}`)
-  }
+  assertCityNames(cityNames)
   if (str('street-address', value).trim() === '') return ''
   const h = keyedHash(key, 'street-address', value)
   const number = 1 + (h.readUInt16BE(0) % 998)

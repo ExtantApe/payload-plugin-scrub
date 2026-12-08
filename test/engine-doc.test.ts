@@ -15,6 +15,7 @@ import {
   scrubTag,
   scrubVersionDocument,
 } from '../src/index.js'
+import { MADE_UP_CITIES, REAL_CITIES } from '../src/fakers/words.js'
 import { makeConfig } from './helpers/fixtures.js'
 
 const key = newRunKey()
@@ -446,5 +447,19 @@ describe('scrubbing one document', () => {
     expect(ship).toMatchObject({ city: 'Leeds', state: 'WY', postal: 'LS1 4AB', country: 'GB' })
     expect(JSON.stringify(ship)).not.toMatch(/Zed|Real|0123/)
     expect(ship.line1).toMatch(/^\d+ \S+ \S+$/)
+  })
+
+  it('takes the city of a street address from the list the context names, real when it names none', () => {
+    const t = miniPlan([{ name: 'address', type: 'text', custom: scrubTag('street-address') }])
+    const real = new Set(REAL_CITIES.map((c) => c.toLowerCase()))
+    const cityOf = (n: number, ctx: DocContext) =>
+      String(scrubDocument(t.level, { _id: n, address: `${n} Real Street` }, ctx).address).split(', ')[1]!
+    for (let n = 0; n < 100; n++) {
+      expect(REAL_CITIES as readonly string[]).toContain(cityOf(n, ctxOf()))
+      expect(REAL_CITIES as readonly string[]).toContain(cityOf(n, { ...ctxOf(), cityNames: 'real' }))
+      const made = cityOf(n, { ...ctxOf(), cityNames: 'made-up' })
+      expect(MADE_UP_CITIES as readonly string[]).toContain(made)
+      expect(real.has(made.toLowerCase())).toBe(false)
+    }
   })
 })

@@ -2,8 +2,9 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path'
 import { ObjectId } from 'mongodb'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { SimulatedKill, runCopy } from '../src/index.js'
+import { SimulatedKill, runCopy, scrubTag } from '../src/index.js'
 import { main } from '../src/cli.js'
+import { MADE_UP_CITIES } from '../src/fakers/words.js'
 import { Journal, Manifest } from '../src/pipeline/state.js'
 import { toolsAvailable } from '../src/pipeline/tools.js'
 import { type World, Worlds, MARKERS, ids } from './helpers/copyworld.js'
@@ -376,6 +377,37 @@ describe.skipIf(!docker)('the copy pipeline', () => {
     expect(report.status).toBe('refused')
     expect(report.checks.find((c) => c.id === 3)?.passed).toBe(false)
     expect(report.targetTouched).toBe(false)
+    expect(await tempLeft(w)).toBe(0)
+  })
+
+  it('hands scrub.cityNames from the copy config to the engine', async (ctx) => {
+    if (!worlds) return ctx.skip()
+    const w = await make({ extraSource: { places: [{ _id: new ObjectId(), address: '12 LEAK Street' }] } })
+    const payload = await w.config.payloadConfig
+    payload.collections = [
+      ...payload.collections,
+      { slug: 'places', fields: [{ name: 'address', type: 'text', custom: scrubTag('street-address') }] },
+    ]
+    const config = { ...w.config, payloadConfig: payload, scrub: { ...w.config.scrub, cityNames: 'made-up' as const } }
+    const report = await runCopy(config, quiet)
+    expect(report.status).toBe('passed')
+    const [place] = await target(w).collection('places').find({}).toArray()
+    expect(MADE_UP_CITIES as readonly string[]).toContain(String(place!.address).split(', ')[1])
+  }, 120_000)
+
+  it('refuses an unknown scrub.cityNames before it connects or restores anything', async (ctx) => {
+    if (!worlds) return ctx.skip()
+    const w = await make()
+    const before = await dumpTarget(w)
+    const steps: string[] = []
+    const report = await runCopy(
+      { ...w.config, scrub: { ...w.config.scrub, cityNames: 'fake' as never } },
+      { ...quiet, onStep: (step) => void steps.push(step) },
+    )
+    expect(report.status).toBe('refused')
+    expect(report.targetTouched).toBe(false)
+    expect(steps).not.toContain('connect')
+    expect(await dumpTarget(w)).toBe(before)
     expect(await tempLeft(w)).toBe(0)
   })
 

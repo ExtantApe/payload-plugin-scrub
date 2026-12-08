@@ -14,6 +14,7 @@ import { newRunKey } from '../fakers/seed.js'
 import { type PlanOptions, type ScrubConfigInput, buildPlan } from '../plan.js'
 import { scrubDatabase } from '../engine/run.js'
 import type { ScrubReport } from '../engine/report.js'
+import { CITY_NAMES } from '../types.js'
 import { findUntypedFields } from '../walk.js'
 import { mergeCarryOver, setAside } from './carryover.js'
 import type { ScrubCopyConfig } from './config.js'
@@ -64,6 +65,11 @@ function validate(config: ScrubCopyConfig): { stagePrefix: string; prevPrefix: s
     }
   }
   if (config.target.db === config.temp.db) bad('the temp database name must differ from the target database name')
+  // The engine checks this too. Here it stops the run before the archive is restored.
+  const cityNames: unknown = config.scrub?.cityNames
+  if (cityNames !== undefined && !(CITY_NAMES as readonly unknown[]).includes(cityNames)) {
+    bad(`scrub.cityNames must be one of ${CITY_NAMES.join(', ')}`)
+  }
   return { stagePrefix, prevPrefix }
 }
 
