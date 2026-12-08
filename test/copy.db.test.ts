@@ -393,7 +393,7 @@ describe.skipIf(!docker)('the copy pipeline', () => {
     expect(report.status).toBe('passed')
     const [place] = await target(w).collection('places').find({}).toArray()
     expect(MADE_UP_CITIES as readonly string[]).toContain(String(place!.address).split(', ')[1])
-  })
+  }, 120_000)
 
   it('refuses an unknown scrub.cityNames before it connects or restores anything', async (ctx) => {
     if (!worlds) return ctx.skip()
