@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-07)
+
+The first version on npm. 0.1.0 was tagged but never published, so 0.2.0 holds 0.1.0 and everything below.
 
 - **Small fixes.** (1) `subject` and `staff` are read through their own entries only, in the walker as in the engine. A map that inherits entries (`Object.create(base)`) used to cover a link while skipping the subject-and-staff overlap check and the unknown-owner and not-a-person-link checks. An inherited entry now counts as nothing, so a link listed only there still fails. (2) The README says a post-copy command can outlive a SIGKILL of the run, so a host should make its commands safe to run twice. (3) A null entry, or one that is not an object, in the journal or manifest now stops the read with `the journal has an empty entry at position N` (or `manifest`), and not a TypeError.
   - Tested: 5 walker tests on inherited maps and a plain map, 4 tests on the state files. No database tests were needed.
