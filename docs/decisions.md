@@ -83,3 +83,4 @@ Dated decisions for this repo, newest last.
   - Option names and values in the temp connection string are percent-decoded before the host check, as the driver does.
   - The rollback and the drop of previous copies refuse a journal whose names are not the stage or prev prefix plus the live name, or whose database is not the target.
   - `docs/decisions.md` and the code comments do not name sessions or chats. Each entry says "owner, dialog answer" with the date of that entry (owner rule D421).
+- 2026-12-07: the city option reaches the scrub engine and the copy command, as `scrub.cityNames`. This carries out the 2026-12-04 decision (owner: "We can have a config option in the scrub stuff to use fake or real names tho"; default "Real by default"). A value other than `real` or `made-up` stops the run, and the copy command stops before it restores the archive.

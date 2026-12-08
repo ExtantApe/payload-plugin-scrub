@@ -12,6 +12,7 @@ import {
   scrubDatabase,
   scrubTag,
 } from '../src/index.js'
+import { MADE_UP_CITIES, REAL_CITIES } from '../src/fakers/words.js'
 import { SUBJECT, makeConfig } from './helpers/fixtures.js'
 import { type TestMongo, dockerAvailable, startMongo } from './helpers/mongo.js'
 
@@ -559,6 +560,43 @@ describe.skipIf(!docker)('scrubbing a restored database in place', () => {
     await expect(scrubDatabase({ ...options(db), flag: undefined })).rejects.toThrow(/text _id/)
     expect(await db.collection('people').find({}).toArray()).toEqual(before)
     expect(await db.collection('zzz-late').countDocuments({})).toBe(1)
+  })
+
+  it('takes the city of a stored street address from the list cityNames picks, version snapshots included', async () => {
+    const places: ScrubConfigInput = {
+      collections: [{ slug: 'places', fields: [{ name: 'address', type: 'text', custom: scrubTag('street-address') }] }],
+    }
+    const real = new Set(REAL_CITIES.map((c) => c.toLowerCase()))
+    for (const [cityNames, list] of [[undefined, REAL_CITIES], ['real', REAL_CITIES], ['made-up', MADE_UP_CITIES]] as const) {
+      const db = freshDb()
+      await db.collection('places').insertMany(Array.from({ length: 40 }, (_, n) => ({ _id: id(), address: `${n} LEAK Street` })))
+      await db.collection('_places_versions').insertOne({ _id: id(), parent: id(), version: { address: '99 LEAK Street' } })
+      await scrubDatabase({ db, config: places, key, cityNames })
+      const stored = [
+        ...(await db.collection('places').find({}).toArray()).map((d) => String(d.address)),
+        String((await db.collection('_places_versions').findOne({}))!.version.address),
+      ]
+      expect(stored).toHaveLength(41)
+      for (const address of stored) {
+        const city = address.split(', ')[1]!
+        expect(list as readonly string[], String(cityNames)).toContain(city)
+        if (cityNames === 'made-up') expect(real.has(city.toLowerCase())).toBe(false)
+        expect(address).not.toContain('LEAK')
+      }
+    }
+  })
+
+  it('stops before touching anything on a cityNames value it does not know', async () => {
+    const db = freshDb()
+    await seed(db)
+    const before = await snapshot(db)
+    for (const cityNames of ['fake', '', null]) {
+      const calls: Calls = []
+      await expect(scrubDatabase(options(db, calls, { cityNames: cityNames as never }))).rejects.toBeInstanceOf(ScrubConfigError)
+      expect(calls).toEqual([])
+    }
+    expect(await snapshot(db)).toEqual(before)
+    expect(await dump(db, 'people')).toContain('LEAK-plain')
   })
 
   it('leaves system collections alone', async () => {

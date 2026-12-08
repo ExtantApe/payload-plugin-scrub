@@ -13,7 +13,7 @@ import {
   keepLevel,
   versionsCollectionName,
 } from '../plan.js'
-import { ScrubConfigError } from '../types.js'
+import { type CityNames, DEFAULT_CITY_NAMES, ScrubConfigError, assertCityNames } from '../types.js'
 import { type DocContext, type DocMode, type Link, newDocCounts, scrubDocument, scrubVersionDocument } from './doc.js'
 import {
   type CollectionReport,
@@ -56,6 +56,8 @@ export type ScrubDatabaseOptions = PlanOptions & {
   flag?: EngineFlagOptions
   /** Characters kept of a postal code, 1 to 3. Default 3. */
   postalCodeLength?: number
+  /** City names in a `street-address` fake: `real` US cities (default) or `made-up` ones. */
+  cityNames?: CityNames
   /** Documents per batch. Default 500. */
   batchSize?: number
   // Called once for every record that keeps its real values, with the collection name and the stored `_id`.
@@ -202,6 +204,8 @@ export async function scrubDatabase(options: ScrubDatabaseOptions): Promise<Scru
   const batchSize = options.batchSize ?? 500
   if (!Number.isInteger(batchSize) || batchSize < 1) throw new ScrubConfigError('batchSize must be a whole number of 1 or more')
   const postalLength = options.postalCodeLength ?? 3
+  const cityNames = options.cityNames === undefined ? DEFAULT_CITY_NAMES : options.cityNames
+  assertCityNames(cityNames)
   const flag = options.flag
   if (flag) {
     if (typeof flag.collection !== 'string' || flag.collection === '') throw new ScrubConfigError('flag: the collection is required')
@@ -295,7 +299,7 @@ export async function scrubDatabase(options: ScrubDatabaseOptions): Promise<Scru
     const make = (kind: CollectionReport['kind']): { r: CollectionReport; ctx: DocContext } => {
       const r = emptyCollectionReport(kind, 'scrubbed')
       report.collections[name] = r
-      return { r, ctx: { key: options.key, mode: 'scrub', counts: newDocCounts(), postalLength } }
+      return { r, ctx: { key: options.key, mode: 'scrub', counts: newDocCounts(), postalLength, cityNames } }
     }
 
     if (name === 'payload-migrations') {

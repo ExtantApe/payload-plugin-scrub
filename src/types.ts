@@ -91,6 +91,13 @@ export class ScrubConfigError extends Error {
   }
 }
 
+/** Stops on a city setting that is not in `CITY_NAMES`. */
+export function assertCityNames(value: unknown): asserts value is CityNames {
+  if (!(CITY_NAMES as readonly unknown[]).includes(value)) {
+    throw new ScrubConfigError(`cityNames must be one of ${CITY_NAMES.join(', ')}`)
+  }
+}
+
 /* ---------- tag helpers ---------- */
 
 export type ScrubOverride = { rule: Rule; reason: string }

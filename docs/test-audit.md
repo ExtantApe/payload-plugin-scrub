@@ -2,6 +2,12 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-07, after the city option reached the copy
+
+- Promises covered by tests: `scrub.cityNames` in the copy config reaches the stored copy; left out or `real` gives a city from the real list; `made-up` gives a made-up city that is never on the real list, in live records and version snapshots; an unknown value stops the engine with nothing changed and stops the copy before it connects.
+- Gaps added: 5 tests, in `test/engine-doc.test.ts`, `test/engine.db.test.ts` and `test/copy.db.test.ts`. The option was documented before with only faker tests, so nothing caught that the engine did not read it.
+- Gaps skipped: a real site's address fields.
+
 ## 2026-12-05, after the small fixes
 
 - Promises covered by tests: an inherited `subject` or `staff` entry covers no link and runs no checks, an overlap is still caught in own entries, a plain map behaves as before; a null or non-object journal or manifest entry stops the read with the position in the message.

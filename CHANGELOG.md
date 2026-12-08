@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **`cityNames` now works in a copy.** In 0.2.0 the README listed `cityNames` under the `scrub` options, but the engine never read it, so `made-up` still gave real US city names. The setting now reaches every `street-address` fake, version snapshots included. The default is still `real`. Any other value stops the run, and the copy command stops before it restores the archive. A real name can match a real place by chance.
+  - Tested: 317 tests pass, 5 of them new (1 document test, 2 engine tests and 2 full copy tests against throwaway MongoDB 7 servers in Docker): default, `real` and `made-up`, no made-up city on the real list, version snapshots, and an unknown value refused with nothing changed.
+  - Not tested: a real site's address fields, a restored production archive.
+
 ## 0.2.0 (2026-12-07)
 
 The first version on npm. 0.1.0 was tagged but never published, so 0.2.0 holds 0.1.0 and everything below.

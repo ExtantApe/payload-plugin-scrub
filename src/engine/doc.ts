@@ -15,7 +15,7 @@ import {
 } from '../fakers/index.js'
 import type { RunKey } from '../fakers/seed.js'
 import { type ArrayNode, type BlocksNode, type Level, type LeafNode, type PlanNode, SYSTEM_KEYS } from '../plan.js'
-import type { DataType } from '../types.js'
+import type { CityNames, DataType } from '../types.js'
 
 // Scrubs one stored document by its plan. The result is a new object built only from what the plan
 // knows: a stored key with no field definition is never copied. Nothing here reads the database.
@@ -43,6 +43,8 @@ export type DocContext = {
   mode: DocMode
   counts: DocCounts
   postalLength: number
+  /** Left out, real city names. */
+  cityNames?: CityNames
   /** Field paths that name a person. Links found there are pushed to `links`. */
   subjectPaths?: ReadonlySet<string>
   links?: Link[]
@@ -179,7 +181,7 @@ function fakeByType(type: DataType | undefined, value: unknown, ctx: DocContext)
       return s(fakeStreetLine)
     case 'street-address':
       return mapMany<string>(value, (v) => {
-        const a = fakeStreetAddress(key, v)
+        const a = fakeStreetAddress(key, v, ctx.cityNames)
         return a === '' ? '' : `${a.line1}, ${a.city}`
       })
     default:
