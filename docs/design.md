@@ -2,7 +2,7 @@
 
 `@extantape/payload-plugin-scrub` copies a production Payload database into a test database with personal data replaced by fake values. Records keep their shape, ids and links. Records the host marks as **keep real** stay as they are. MIT licensed.
 
-This file is the design before the code. Nothing here is built yet. Where a detail is still open it is listed in the last section.
+This file began as the design before the code. Most of it is now built (see the README's Status for what exists and what has been run). Where a detail is still open it is listed in the last section.
 
 ## Goals
 
