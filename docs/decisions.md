@@ -3,7 +3,7 @@
 Dated decisions for this repo, newest last.
 
 - 2026-12-03: created from the ops starter kit, area `co-plugins`.
-- 2026-12-03: name `payload-plugin-scrub`, package `@extantape/payload-plugin-scrub` (owner). The maintainers review and merge; Captive Origins builds the first version on a co/ branch.
+- 2026-12-03: name `payload-plugin-scrub`, package `@extantape/payload-plugin-scrub` (owner). The maintainers review and merge; a contributor builds the first version on a co/ branch.
 - 2026-12-03: public from the start, MIT, so co/ pull requests work (owner: "Public now, after audit (Recommended)").
 - 2026-12-03: flagged test accounts keep everything by default, email included (owner, dialog answer, 2026-12-03: "Keep real email").
 - 2026-12-03: free text in kept-real records is copied as written (owner, dialog answer, 2026-12-03: "Copy as written").
